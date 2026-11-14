@@ -1,0 +1,27 @@
+# ---- 构建产物与打包缓存（可随时用 build.ps1 重建，不入库）----
+backup/
+build/
+dist/
+staging/
+staging_spec/
+staging_work/
+staging_work_h/
+*.spec.bak
+
+# ---- Python 缓存 ----
+__pycache__/
+*.py[cod]
+*.log
+
+# ---- Agent / 工具临时目录 ----
+.agnes/
+.box-agent/
+.box-agent-scratch/
+pachat/
+
+# ---- 第三方程序逆向素材与设计稿（体积大，单独归档）----
+redesign/
+
+# ---- 运行时产物 ----
+*.tmp
+*.bak
