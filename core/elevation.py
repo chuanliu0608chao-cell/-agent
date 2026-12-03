@@ -1,11 +1,48 @@
 # -*- coding: utf-8 -*-
-import sys
-import os
+"""提权通道：UAC 拉起 Helper、参数化 payload、UNC 映射与提权审计。
+
+安全边界：
+- 不记录密码或凭据：审计只记动作、目标、结果与时间，payload 只记命令摘要；
+- 提权失败（UAC 拒绝、超时、Helper 缺失、无返回）统一带 reason_code 与兜底动作，
+  前端可据此提供「以当前用户重试」或「复制命令手动执行」；
+- 命令仍只在白名单动作 / 已消毒 payload 内生成，本模块不接收界面自拼命令。
+"""
+import getpass
+import hashlib
 import json
-import tempfile
+import os
 import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime
 from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from app_log import get_logger
 from core.actions import get_action_by_id
+from core.paths import data_root
+
+logger = get_logger("elevation")
+
+AUDIT_FILE = data_root() / "logs" / "elevation_audit.jsonl"
+AUDIT_MAX_BYTES = 512 * 1024
+
+REASON_LABELS = {
+    "uac_denied": "UAC 授权被拒绝或提权进程异常退出",
+    "timeout": "提权执行超时",
+    "helper_missing": "找不到提权助手 Helper",
+    "no_result": "提权进程未返回结果（可能取消了 UAC）",
+    "unknown": "提权执行失败",
+}
+
+FALLBACK_ACTIONS = [
+    {"id": "retry_current_user", "label": "以当前用户权限重试",
+     "note": "不提权执行，权限不足时会继续失败"},
+    {"id": "copy_command", "label": "复制命令到管理员终端执行",
+     "note": "在「以管理员身份运行」的 PowerShell 中手动粘贴"},
+]
 
 
 def is_admin() -> bool:
@@ -16,63 +53,207 @@ def is_admin() -> bool:
         return False
 
 
+# ------------------------------------------------------------------ 审计
+def _current_user() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:
+        return ""
+
+
+def _rotate_audit() -> None:
+    try:
+        if AUDIT_FILE.is_file() and AUDIT_FILE.stat().st_size > AUDIT_MAX_BYTES:
+            rotated = AUDIT_FILE.with_name("elevation_audit.1.jsonl")
+            os.replace(str(AUDIT_FILE), str(rotated))
+    except Exception:
+        logger.warning("轮转提权审计文件失败", exc_info=True)
+
+
+def _audit(action: str, target: str, ok: bool, detail: str = "", error: str = "",
+           duration_ms: int = 0, mode: str = "", reason_code: str = "") -> None:
+    """追加一条提权审计记录；绝不写入密码、凭据或完整命令行。"""
+    entry = {
+        "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "action": str(action or "")[:120],
+        "target": str(target or "")[:200],
+        "ok": bool(ok),
+        "detail": str(detail or "")[:300],
+        "error": str(error or "")[:300],
+        "reason_code": str(reason_code or "")[:40],
+        "duration_ms": max(0, int(duration_ms or 0)),
+        "mode": str(mode or "")[:20],
+        "user": _current_user()[:80],
+        "admin": is_admin(),
+    }
+    try:
+        AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _rotate_audit()
+        with open(AUDIT_FILE, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        logger.warning("写入提权审计失败", exc_info=True)
+
+
+def list_audit(limit: int = 50) -> Dict[str, Any]:
+    """读取最近的提权审计（新的在前），供界面「运行信息 / 执行记录」展示。"""
+    try:
+        limit = max(1, min(500, int(limit)))
+    except (TypeError, ValueError):
+        limit = 50
+    if not AUDIT_FILE.is_file():
+        return {"ok": True, "path": str(AUDIT_FILE), "items": []}
+    items: List[Dict[str, Any]] = []
+    try:
+        with open(AUDIT_FILE, "r", encoding="utf-8") as handle:
+            for line in handle:
+                text = line.strip()
+                if not text:
+                    continue
+                try:
+                    item = json.loads(text)
+                except Exception:
+                    continue
+                if isinstance(item, dict):
+                    items.append(item)
+    except Exception as exc:
+        return {"ok": False, "error": "读取提权审计失败：{}".format(exc), "items": []}
+    return {"ok": True, "path": str(AUDIT_FILE), "items": items[-limit:][::-1]}
+
+
+# ------------------------------------------------------------------ 失败兜底
+def _failure(reason_code: str, message: str = "",
+             manual_command: str = "") -> Dict[str, Any]:
+    result = {
+        "ok": False,
+        "error": message or REASON_LABELS.get(reason_code, "提权执行失败"),
+        "reason_code": reason_code,
+        "reason_label": REASON_LABELS.get(reason_code, reason_code),
+        "fallback": [dict(item) for item in FALLBACK_ACTIONS],
+    }
+    if manual_command:
+        result["manual_command"] = manual_command
+    return result
+
+
+def _decorate_failure(result: Any, manual_command: str = "") -> Dict[str, Any]:
+    """把任意失败返回补齐 reason_code / fallback，成功结果原样返回。"""
+    if not isinstance(result, dict):
+        return _failure("unknown", str(result or "提权执行失败"), manual_command)
+    if result.get("ok"):
+        return result
+    reason = str(result.get("reason_code") or "unknown")
+    fixed = _failure(reason, str(result.get("error") or ""), manual_command)
+    for key, value in result.items():
+        if key not in fixed:
+            fixed[key] = value
+    return fixed
+
+
+def _command_digest(command: str) -> str:
+    try:
+        return hashlib.sha256(str(command or "").encode("utf-8")).hexdigest()[:12]
+    except Exception:
+        return ""
+
+
+def _portable_env_prefix() -> str:
+    """便携模式下把数据根目录显式传给提权 Helper。
+
+    UAC 拉起的新进程不保证继承调用方的环境变量，所以这里在 PowerShell 里先设一次。
+    """
+    try:
+        from core.paths import describe
+        info = describe()
+    except Exception:
+        return ""
+    if info.get("mode") != "portable":
+        return ""
+    root = str(info.get("root") or "")
+    if not root:
+        return ""
+    return "$env:PRINTER_AGENT_HOME='{}'; ".format(root.replace("'", "''"))
+
+
 def _launch_helper(arg_list: str, timeout: int = 180) -> dict:
     """通过 Start-Process -Verb RunAs 拉起同目录 Helper（frozen 时 exe，否则 py）。"""
     if getattr(sys, "frozen", False):
         helper = Path(sys.executable).with_name("PrinterAgentHelper.exe")
         if not helper.exists():
-            return {"ok": False, "error": f"找不到 Helper: {helper}"}
+            return _failure("helper_missing", "找不到 Helper: {}".format(helper))
         file_path = str(helper)
     else:
         helper = Path(__file__).resolve().parent.parent / "elevated_helper.py"
         if not helper.exists():
             helper = Path.cwd() / "elevated_helper.py"
         if not helper.exists():
-            return {"ok": False, "error": "找不到 elevated_helper.py"}
+            return _failure("helper_missing", "找不到 elevated_helper.py")
         file_path = sys.executable
         arg_list = f'"{helper}" {arg_list}'
 
     ps = f'''
-$p = Start-Process -FilePath '{file_path}' -ArgumentList '{arg_list}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+{_portable_env_prefix()}$p = Start-Process -FilePath '{file_path}' -ArgumentList '{arg_list}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden
 if ($null -eq $p) {{ exit 2 }}
 exit $p.ExitCode
 '''
     try:
-        subprocess.run(
+        completed = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps],
             timeout=timeout,
             creationflags=0x08000000,
         )
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "提权执行超时"}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return _failure("timeout", "提权执行超时")
+    except Exception as exc:
+        return _failure("unknown", str(exc))
+
+    if completed.returncode != 0:
+        return _failure(
+            "uac_denied",
+            "UAC 授权被拒绝或提权进程异常退出（代码 {}）".format(completed.returncode),
+        )
     return {"ok": True, "_launched": True}
 
 
 def _read_out(out_file: str) -> dict:
     try:
         if os.path.exists(out_file):
-            with open(out_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            with open(out_file, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
             try:
                 os.remove(out_file)
             except Exception:
                 pass
             return data
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-    return {"ok": False, "error": "提权进程未返回结果（可能取消了 UAC）"}
+    except Exception as exc:
+        return _failure("no_result", "读取提权结果失败：{}".format(exc))
+    return _failure("no_result", "提权进程未返回结果（可能取消了 UAC）")
 
 
+# ------------------------------------------------------------------ 执行入口
 def run_elevated_action(action_id: str) -> dict:
     action = get_action_by_id(action_id)
     if not action:
         return {"ok": False, "error": f"未知动作: {action_id}"}
 
+    manual_command = str(action.get("command") or "")
+    target = str(action.get("name") or action_id)
+    started = time.time()
+
     if is_admin() or not action.get("requires_elevation", True):
-        from elevated_helper import execute_action
-        return execute_action(action_id)
+        try:
+            from elevated_helper import execute_action
+            result = execute_action(action_id)
+        except Exception as exc:
+            result = _failure("unknown", str(exc), manual_command)
+        result = _decorate_failure(result, manual_command)
+        _audit(action_id, target, bool(result.get("ok")),
+               detail=str(result.get("verify") or result.get("message") or ""),
+               error="" if result.get("ok") else str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000),
+               mode="local",
+               reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
+        return result
 
     out_file = os.path.join(tempfile.gettempdir(), f"pa_action_{action_id}.json")
     try:
@@ -83,8 +264,20 @@ def run_elevated_action(action_id: str) -> dict:
 
     launch = _launch_helper(f'--action {action_id} --out "{out_file}"')
     if not launch.get("ok"):
-        return launch
-    return _read_out(out_file)
+        result = _decorate_failure(launch, manual_command)
+        _audit(action_id, target, False, error=str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000), mode="uac",
+               reason_code=str(result.get("reason_code") or "unknown"))
+        return result
+
+    result = _decorate_failure(_read_out(out_file), manual_command)
+    _audit(action_id, target, bool(result.get("ok")),
+           detail=str(result.get("verify") or result.get("message") or ""),
+           error="" if result.get("ok") else str(result.get("error") or ""),
+           duration_ms=int((time.time() - started) * 1000),
+           mode="uac",
+           reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
+    return result
 
 
 def run_elevated_payload(payload: dict) -> dict:
@@ -96,34 +289,73 @@ def run_elevated_payload(payload: dict) -> dict:
     if not isinstance(payload, dict) or not payload.get("command"):
         return {"ok": False, "error": "payload 缺少 command"}
 
+    manual_command = str(payload.get("command") or "")
+    action = str(payload.get("id") or "payload")
+    target = str(payload.get("target") or payload.get("id") or "payload")
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    detail = "cmd_sha256:{}; keys:{}".format(
+        _command_digest(manual_command), ",".join(sorted(str(k) for k in params))[:160])
+    started = time.time()
+
     if is_admin():
-        from elevated_helper import execute_payload
-        return execute_payload(payload)
+        try:
+            from elevated_helper import execute_payload
+            result = execute_payload(payload)
+        except Exception as exc:
+            result = _failure("unknown", str(exc), manual_command)
+        result = _decorate_failure(result, manual_command)
+        _audit(action, target, bool(result.get("ok")), detail=detail,
+               error="" if result.get("ok") else str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000),
+               mode="local-payload",
+               reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
+        return result
+
+    nonce = uuid.uuid4().hex
+    payload = dict(payload)
+    payload["nonce"] = nonce
 
     payload_file = os.path.join(tempfile.gettempdir(), "pa_payload.json")
     out_file = os.path.join(tempfile.gettempdir(), "pa_payload_out.json")
-    for p in (payload_file, out_file):
+    for path in (payload_file, out_file):
         try:
-            if os.path.exists(p):
-                os.remove(p)
+            if os.path.exists(path):
+                os.remove(path)
         except Exception:
             pass
 
     try:
-        with open(payload_file, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
-    except Exception as e:
-        return {"ok": False, "error": f"写入 payload 失败: {e}"}
+        with open(payload_file, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+    except Exception as exc:
+        result = _failure("unknown", "写入 payload 失败: {}".format(exc), manual_command)
+        _audit(action, target, False, detail=detail, error=str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000), mode="uac-payload",
+               reason_code="unknown")
+        return result
 
     launch = _launch_helper(
-        f'--mode payload --payload-file "{payload_file}" --out "{out_file}"', timeout=240)
+        f'--mode payload --payload-file "{payload_file}" --nonce "{nonce}" --out "{out_file}"',
+        timeout=240)
     if not launch.get("ok"):
-        return launch
-    return _read_out(out_file)
+        result = _decorate_failure(launch, manual_command)
+        _audit(action, target, False, detail=detail, error=str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000), mode="uac-payload",
+               reason_code=str(result.get("reason_code") or "unknown"))
+        return result
+
+    result = _decorate_failure(_read_out(out_file), manual_command)
+    _audit(action, target, bool(result.get("ok")), detail=detail,
+           error="" if result.get("ok") else str(result.get("error") or ""),
+           duration_ms=int((time.time() - started) * 1000), mode="uac-payload",
+           reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
+    return result
 
 
 def run_elevated_unc(host: str, share: str, driver: str, printer_name: str) -> dict:
     """提权执行 UNC → Local Port 映射。"""
+    target = "\\\\{}\\{}".format(host, share)
+    started = time.time()
     out_file = os.path.join(tempfile.gettempdir(), "pa_unc_map.json")
     try:
         if os.path.exists(out_file):
@@ -137,5 +369,18 @@ def run_elevated_unc(host: str, share: str, driver: str, printer_name: str) -> d
     )
     launch = _launch_helper(arg_list)
     if not launch.get("ok"):
-        return launch
-    return _read_out(out_file)
+        result = _decorate_failure(launch)
+        _audit("unc_map", target, False,
+               detail="driver={}; printer={}".format(driver, printer_name),
+               error=str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000), mode="unc",
+               reason_code=str(result.get("reason_code") or "unknown"))
+        return result
+
+    result = _decorate_failure(_read_out(out_file))
+    _audit("unc_map", target, bool(result.get("ok")),
+           detail="driver={}; printer={}".format(driver, printer_name),
+           error="" if result.get("ok") else str(result.get("error") or ""),
+           duration_ms=int((time.time() - started) * 1000), mode="unc",
+           reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
+    return result

@@ -18,13 +18,15 @@ class AIEngine:
     def __init__(self, config: Dict[str, Any] | None = None):
         self.config = config or get_ai_config()
 
-    def analyze(self, diagnosis_data: Any, error_code: str = "") -> str:
-        prompt = self._build_prompt(diagnosis_data, error_code)
+    def analyze(self, diagnosis_data: Any, error_code: str = "",
+                experience: Any = None) -> str:
+        prompt = self._build_prompt(diagnosis_data, error_code, experience)
         if self.config.get("mode") == "cloud":
             return self._call_cloud_api(prompt)
         return self._call_ollama(prompt)
 
-    def _build_prompt(self, data: Any, error_code: str = "") -> str:
+    def _build_prompt(self, data: Any, error_code: str = "",
+                      experience: Any = None) -> str:
         # 兼容 DiagnosisData 对象或 dict
         if hasattr(data, "to_dict"):
             raw = data.to_dict()
@@ -49,6 +51,39 @@ class AIEngine:
             ],
         }
 
+        experience_rows = []
+        if isinstance(experience, (list, tuple)):
+            for case in experience[:5]:
+                if not isinstance(case, dict):
+                    continue
+                actions = []
+                for action in case.get("actions") or []:
+                    if isinstance(action, dict):
+                        actions.append({
+                            "id": action.get("id"),
+                            "name": action.get("name"),
+                            "ok": action.get("ok"),
+                            "state": action.get("state"),
+                        })
+                experience_rows.append({
+                    "symptom": case.get("symptom"),
+                    "error_code": case.get("error_code"),
+                    "printer": case.get("printer"),
+                    "root_cause": case.get("root_cause"),
+                    "resolution_note": case.get("resolution_note"),
+                    "status": case.get("status"),
+                    "actions": actions,
+                    "helpful": case.get("helpful"),
+                    "confidence": case.get("confidence"),
+                })
+        experience_block = ""
+        if experience_rows:
+            experience_block = (
+                "\n## 本机历史相似案例（自学习经验，仅供参考）\n"
+                "```json\n{}\n```\n"
+                "请优先验证历史案例中的低风险处置；若与当前证据冲突，以当前诊断证据为准。\n"
+            ).format(json.dumps(experience_rows, ensure_ascii=False, indent=2))
+
         return f"""你是一位资深 Windows 打印排障工程师。请根据以下诊断证据，分析问题根因并给出建议。
 
 ## 诊断证据
@@ -58,7 +93,7 @@ class AIEngine:
 
 ## 用户报告的错误码
 {error_code if error_code else "（用户未提供）"}
-
+{experience_block}
 ## 请输出以下内容（用中文）：
 1. **最可能的根因**（按可能性排序，列出 2-3 个假设）
 2. **关键证据支撑**（每个假设引用上面的证据）

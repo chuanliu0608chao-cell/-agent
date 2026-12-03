@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 import json
-import os
 from pathlib import Path
 from datetime import datetime
 from core.collectors import run_ps
+from core.paths import data_root
 
-SNAPSHOT_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "PrinterAgent" / "snapshots"
+SNAPSHOT_DIR = data_root() / "snapshots"
 
 REGISTRY_KEYS_TO_SNAPSHOT = [
     r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Print",
@@ -37,6 +37,8 @@ def create_snapshot(reason: str = "") -> tuple:
     for svc in [
         "Spooler", "RPCSS", "DcomLaunch", "LanmanWorkstation", "LanmanServer",
         "FDResPub", "SSDPSRV", "fdPHost", "upnphost",
+        "W32Time", "Dhcp", "Dnscache", "NlaSvc",
+        "wuauserv", "BITS", "CryptSvc", "msiserver", "TrustedInstaller",
     ]:
         out = run_ps(
             f"Get-Service {svc} -ErrorAction SilentlyContinue | "

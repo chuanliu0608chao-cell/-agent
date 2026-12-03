@@ -4,7 +4,7 @@
 每条结构：code / aliases / scene / root_cause / checks / action / risk / action_id
 action_id 关联 core/actions.py 中已有白名单动作；不存在者仅作建议提示，不可执行。
 """
-from typing import List, Dict, Any
+from typing import Any, Dict, List, Optional
 
 ERROR_CODE_KB: List[Dict[str, Any]] = [
     # ---- 场景 A：共享打印 ----
@@ -46,7 +46,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["RpcUseNamedPipeProtocol 策略", "组策略来源"],
         "action": "设置 RPC 命名管道协议（中风险，需确认策略来源）",
         "risk": "medium",
-        "action_id": "set_rpc_named_pipe",
+        "action_id": "",
     },
     {
         "code": "0x00000040",
@@ -66,7 +66,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["驱动类型", "崩溃事件"],
         "action": "禁用客户端端渲染（中风险）",
         "risk": "medium",
-        "action_id": "disable_csr",
+        "action_id": "",
     },
     {
         "code": "0x80070035",
@@ -76,7 +76,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["FDResPub/SSDPSRV/fdPHost 服务状态", "防火墙规则", "网络配置文件"],
         "action": "启动发现服务 + 启用共享防火墙规则 + 网络改专用",
         "risk": "low",
-        "action_id": "enable_discovery_and_firewall",
+        "action_id": "lan_share_full_fix",
     },
     {
         "code": "0x80070005",
@@ -86,7 +86,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["目录 ACL", "UAC", "账户类型"],
         "action": "修 ACL 应最小化，不要直接给 Everyone Full Control",
         "risk": "high",
-        "action_id": "fix_spool_acl",
+        "action_id": "",
     },
     {
         "code": "0x00000002",
@@ -96,7 +96,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["Point and Print 策略", "共享 spooler 设置"],
         "action": "UseSharedSpooler=1（中风险）",
         "risk": "medium",
-        "action_id": "set_use_shared_spooler",
+        "action_id": "",
     },
     {
         "code": "0x0000007e",
@@ -106,7 +106,17 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["驱动架构", "x64\\3 与 W32X86\\3 目录"],
         "action": "补充正确架构驱动（中）；避免复制系统 DLL",
         "risk": "medium",
-        "action_id": "reinstall_driver",
+        "action_id": "import_driver_package",
+    },
+    {
+        "code": "0x800704f8",
+        "aliases": ["800704f8", "0x704f8", "来宾访问", "guest访问", "安全策略阻止"],
+        "scene": "A-共享打印",
+        "root_cause": "客户端禁止不安全的来宾登录，而对方共享是无密码/来宾模式",
+        "checks": ["目标 445 端口", "SMB 客户端来宾登录状态", "对方共享是否需要账号", "网络配置文件"],
+        "action": "优先在主机端改为账号访问；设备无法提供账号时，可确认风险后允许来宾登录（中风险，需快照）",
+        "risk": "medium",
+        "action_id": "allow_insecure_guest",
     },
     {
         "code": "SMB签名拒绝",
@@ -116,7 +126,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["Get-SmbClientConfiguration", "主机 SMB 能力"],
         "action": "优先让主机支持签名 / 改用 IPP；放宽签名 = 高危",
         "risk": "high",
-        "action_id": "relax_smb_signing",
+        "action_id": "",
     },
     {
         "code": "早晨开机掉线",
@@ -128,6 +138,37 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "risk": "low",
         "action_id": "restart_spooler",
     },
+    {
+        "code": "主机端来宾共享被拒",
+        "aliases": ["forceguest", "来宾共享被拒", "免密访问被拒", "空密码访问被拒",
+                    "restrictanonymous", "limitblankpassworduse", "用户帐户限制"],
+        "scene": "A-共享打印",
+        "root_cause": "主机端安全策略禁止来宾/空密码访问：restrictanonymous=1、limitblankpassworduse=1、"
+                      "forceguest=0（仅经典-本地用户以自己的身份验证）或 Guest 未启用",
+        "checks": ["主机 restrictanonymous / limitblankpassworduse / forceguest 三个 Lsa 值",
+                   "Guest 账户是否启用",
+                   "主机 445/139 是否可达",
+                   "客户端对应 allow_insecure_guest 状态"],
+        "action": "主机端改为仅来宾模式并允许空密码（restrictanonymous=0、limitblankpassworduse=0、"
+                  "forceguest=1、启用 Guest），属降低安全基线，仅可信内网临时使用；"
+                  "恢复：三项改回系统默认并禁用 Guest",
+        "risk": "high",
+        "action_id": "",
+    },
+    {
+        "code": "2021-10补丁共享失效",
+        "aliases": ["2021年10月补丁", "10月补丁", "KB5006670", "KB5006674"],
+        "scene": "A-共享打印",
+        "root_cause": "2021-10 累积更新（Win10 KB5006670、Win11 KB5006674 等）继续强化 CVE-2021-1678 的 "
+                      "RPC 认证与 Point-and-Print 提权限制，共享打印出现 0x11b / 0x709 / 0x6",
+        "checks": ["系统 build 与已安装更新",
+                   "RpcAuthnLevelPrivacyEnabled",
+                   "PointAndPrint RestrictDriverInstallationToAdministrators"],
+        "action": "优先在主机端更新驱动、客户端使用同密账号；仍失败按序：改 RPC 认证等级 → 放宽 PnP 安装限制；"
+                  "不推荐用旧版 win32spl.dll 覆盖系统文件",
+        "risk": "high",
+        "action_id": "fix_error_11b",
+    },
     # ---- 场景 B：本地安装 ----
     {
         "code": "0x8007007e",
@@ -137,7 +178,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["事件日志", "DriverStore", "驱动 INF 路径"],
         "action": "清残留包 → 精确型号/架构重装 → DISM+SFC",
         "risk": "medium",
-        "action_id": "clean_driver_store",
+        "action_id": "remove_print_driver_package",
     },
     {
         "code": "0x80070002",
@@ -147,7 +188,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["驱动包内容", "INF 引用文件"],
         "action": "换完整官方包（低）",
         "risk": "low",
-        "action_id": "reinstall_driver",
+        "action_id": "import_driver_package",
     },
     {
         "code": "WSD端口离线",
@@ -157,7 +198,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["端口类型", "设备 IP"],
         "action": "改标准 TCP/IP 9100 端口 + 静态 IP（低）",
         "risk": "low",
-        "action_id": "create_tcpip_port",
+        "action_id": "client_raw_printer_add",
     },
     {
         "code": "安装需管理员",
@@ -167,7 +208,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["RSoP", "MDM 信号", "RestrictDriverInstallationToAdministrators"],
         "action": "走合规安装路径；不要永久关闭保护",
         "risk": "high",
-        "action_id": "adjust_pnp_policy",
+        "action_id": "",
     },
     # ---- 场景 C：服务依赖 ----
     {
@@ -178,7 +219,7 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["Get-Service Spooler -RequiredServices", "RPCSS/DcomLaunch 状态", "注册表 DependOnService"],
         "action": "先修依赖服务；改 DependOnService 属高危且需重启",
         "risk": "low",
-        "action_id": "fix_spooler_dependencies",
+        "action_id": "recreate_spooler_service",
     },
     {
         "code": "队列卡死",
@@ -198,24 +239,48 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "checks": ["崩溃转储", "PrintService/Admin", "已装驱动"],
         "action": "隔离逐个排查（中），避免直接替换系统 DLL",
         "risk": "medium",
-        "action_id": "isolate_driver",
+        "action_id": "",
+    },
+    {
+        "code": "Spooler服务缺失",
+        "aliases": ["spooler服务不存在", "服务被删除", "打印服务没了", "1060", "服务未安装"],
+        "scene": "C-服务依赖",
+        "root_cause": "优化/清理软件或误操作删除了 Spooler 服务注册项，Get-Service 查不到该服务",
+        "checks": ["Get-Service Spooler 是否返回对象",
+                   "sc.exe query Spooler",
+                   r"System32\\spoolsv.exe 是否存在",
+                   "PrintService 事件日志"],
+        "action": "先确认 spoolsv.exe 完整 → 按系统自带程序重建服务项（binPath=spoolsv.exe，depend=RPCSS）"
+                  "→ 启动并回读 Running",
+        "risk": "high",
+        "action_id": "recreate_spooler_service",
+    },
+    {
+        "code": "0x000006d9",
+        "aliases": ["0x6d9", "6d9", "打印后台处理程序服务没有运行"],
+        "scene": "C-服务依赖",
+        "root_cause": "Print Spooler 未运行、被禁用或启动即退出，打印请求无法进入队列",
+        "checks": ["Get-Service Spooler 状态与启动类型",
+                   "RPCSS / DcomLaunch 依赖服务",
+                   r"spool\\PRINTERS 是否有卡死作业",
+                   "PrintService 事件日志"],
+        "action": "启动并设为自动 → 仍失败清队列 → 再失败查依赖与事件日志，必要时重建服务项",
+        "risk": "low",
+        "action_id": "restart_spooler",
     },
 ]
 
 
-def match_error_code(code_input: str) -> List[Dict[str, Any]]:
-    """按错误码 / 别名 / 场景 / 根因 / 检查项 / 处置建议匹配知识库条目。
+def _search_pool(q: str, pool: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """在给定条目池上按错误码 / 别名 / 场景 / 根因 / 检查项 / 处置建议匹配。
 
     返回顺序：错误码或别名命中的条目在前，正文文本命中的条目在后；
     正文命中的条目会附加 _hit 字段，说明命中的是哪一类文本（便于界面标注）。
     短别名（长度 < 3，如 "6"/"7c"）只接受精确相等，避免把 "6d9" 之类误命中。
     """
-    q = (code_input or "").strip().lower()
-    if not q:
-        return []
     exact: List[Dict[str, Any]] = []
     fuzzy: List[Dict[str, Any]] = []
-    for item in ERROR_CODE_KB:
+    for item in pool:
         code = str(item.get("code", "")).lower()
         aliases = [str(a).lower() for a in (item.get("aliases") or [])]
         hit_code = q == code or q in [a for a in aliases if len(a) < 3]
@@ -240,6 +305,44 @@ def match_error_code(code_input: str) -> List[Dict[str, Any]]:
     return exact + fuzzy
 
 
+def match_error_code(code_input: str) -> List[Dict[str, Any]]:
+    """按错误码 / 别名 / 场景 / 根因 / 检查项 / 处置建议匹配内置+外部知识库。"""
+    q = (code_input or "").strip().lower()
+    if not q:
+        return []
+    return _search_pool(q, ALL_KB)
+
+
+def search_entries(code_input: str, entries: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """在自定义条目池上检索（如学习规则派生的条目合并进知识库后的联合检索）。
+
+    entries 为 None 时等价于 match_error_code(ALL_KB)。
+    """
+    q = (code_input or "").strip().lower()
+    if not q:
+        return []
+    pool = list(entries) if entries is not None else ALL_KB
+    return _search_pool(q, pool)
+
+
 def get_known_codes() -> List[str]:
     """返回知识库中所有主错误码，用于下拉/提示。"""
-    return [item["code"] for item in ERROR_CODE_KB]
+    return [item["code"] for item in ALL_KB]
+
+
+# ------------------------------------------------------------------ 外部手册
+try:
+    from pathlib import Path as _Path
+    from core.knowledge_md import load_knowledge_dir as _load_knowledge_dir
+
+    _KNOWLEDGE_DIR = _Path(__file__).resolve().parent.parent / "data" / "knowledge"
+    _EXTERNAL_KB = _load_knowledge_dir(str(_KNOWLEDGE_DIR))
+except Exception:
+    _EXTERNAL_KB = []
+
+_BUILTIN_CODES = {str(item.get("code", "")).strip().lower() for item in ERROR_CODE_KB}
+_EXTERNAL_KB = [
+    entry for entry in _EXTERNAL_KB
+    if str(entry.get("code", "")).strip().lower() not in _BUILTIN_CODES
+]
+ALL_KB: List[Dict[str, Any]] = ERROR_CODE_KB + _EXTERNAL_KB

@@ -1,0 +1,89 @@
+# -*- coding: utf-8 -*-
+"""统一数据根目录：默认写本机 LOCALAPPDATA，便携模式写程序同级的 PortableData。
+
+便携模式判定（按优先级）：
+1. 环境变量 PRINTER_AGENT_HOME 指向一个可写目录（启动器会用它把 U 盘目录传给子进程）；
+2. 程序所在目录存在 portable.flag 文件（U 盘版就放这一个空文件）。
+
+便携目录不可写时（U 盘写保护、只读盘）自动退回本机目录，并在 describe() 里把
+fallback 标成 True，避免程序一启动就因为目录权限直接崩掉。
+
+注意：本模块只依赖标准库，config / app_log / core.* 都可以安全引用，不会产生循环导入。
+"""
+from __future__ import annotations
+
+import os
+import sys
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict
+
+FLAG_NAME = "portable.flag"
+PORTABLE_DIR = "PortableData"
+ENV_HOME = "PRINTER_AGENT_HOME"
+
+
+def app_root() -> Path:
+    """程序所在目录：打包后是 exe 同级目录，源码模式是项目根目录。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
+
+
+def _local_root() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "PrinterAgent"
+
+
+def _writable(path: Path) -> bool:
+    """真正落一次盘再删，避免 mkdir 成功但实际不可写（写保护的 U 盘）。"""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True
+    except Exception:
+        return False
+
+
+@lru_cache(maxsize=1)
+def resolve() -> Dict[str, Any]:
+    explicit = os.environ.get(ENV_HOME, "").strip()
+    if explicit:
+        target = Path(explicit).expanduser()
+        if _writable(target):
+            return {"mode": "portable", "root": str(target.resolve()),
+                    "fallback": False, "reason": "环境变量 " + ENV_HOME}
+        return {"mode": "local", "root": str(_local_root()), "fallback": True,
+                "reason": "环境变量 " + ENV_HOME + " 指向的目录不可写"}
+
+    flag = app_root() / FLAG_NAME
+    if flag.is_file():
+        target = app_root() / PORTABLE_DIR
+        if _writable(target):
+            return {"mode": "portable", "root": str(target.resolve()),
+                    "fallback": False, "reason": "检测到 " + FLAG_NAME}
+        return {"mode": "local", "root": str(_local_root()), "fallback": True,
+                "reason": "便携目录不可写（U 盘写保护？）"}
+
+    return {"mode": "local", "root": str(_local_root()), "fallback": False, "reason": ""}
+
+
+def data_root() -> Path:
+    return Path(resolve()["root"])
+
+
+def is_portable() -> bool:
+    return resolve()["mode"] == "portable"
+
+
+def describe() -> Dict[str, Any]:
+    info = dict(resolve())
+    info[ENV_HOME.lower()] = os.environ.get(ENV_HOME, "")
+    return info
+
+
+def clear_cache() -> None:
+    """测试或切换模式后强制重新判定。"""
+    resolve.cache_clear()

@@ -16,6 +16,8 @@ def execute_action(action_id: str) -> dict:
     action = get_action_by_id(action_id)
     if not action:
         return {"ok": False, "error": f"未知动作 ID: {action_id}"}
+    if not str(action.get("command") or "").strip():
+        return {"ok": False, "error": f"动作 {action_id} 需要参数，请从打印工作台执行"}
 
     sid = None
     if action.get("risk") in ("medium", "high"):
@@ -55,34 +57,50 @@ def execute_action(action_id: str) -> dict:
     }
 
 
-def execute_payload(payload: dict) -> dict:
-    """执行参数化动作（v3.1）：命令与验证串都由内核生成，此处只跑、只回读。"""
-    cmd = str(payload.get("command") or "")
+def execute_payload(payload: dict, nonce: str = "") -> dict:
+    """执行参数化动作：命令由 core.toolbox 重新生成，绝不执行 payload 内的 command。"""
+    if nonce and str(payload.get("nonce") or "") != nonce:
+        return {"ok": False, "error": "payload 校验失败（nonce 不匹配）"}
+
+    from core.toolbox import build_tool_payload
+    tool_id = str(payload.get("id") or "")
+    params = payload.get("params")
+    if not isinstance(params, dict):
+        plan = payload.get("plan")
+        params = plan if isinstance(plan, dict) else {}
+
+    built = build_tool_payload(tool_id, params)
+    if not built:
+        return {"ok": False, "error": f"不允许的 payload 动作: {tool_id}"}
+
+    cmd = str(built.get("command") or "")
     if not cmd:
-        return {"ok": False, "error": "payload 缺少 command"}
+        return {"ok": False, "error": "payload 动作未生成命令"}
 
     sid = None
     try:
-        sid, _ = create_snapshot(f"Helper执行: {payload.get('id') or 'tool'}")
+        sid, _ = create_snapshot(f"Helper执行: {tool_id}")
     except Exception:
         sid = None
 
     result = run_ps(cmd, timeout=120)
 
     verify_status = "未验证"
-    verify_cmd = payload.get("verify")
+    verify_cmd = built.get("verify")
     if verify_cmd:
         actual = run_ps(verify_cmd, timeout=60).strip()
-        expect = payload.get("expect")
+        expect = built.get("expect")
         if expect is not None and actual == str(expect):
             verify_status = f"✅ 验证通过: {actual}"
-        else:
+        elif expect is not None:
             verify_status = f"验证结果: {actual}（期望 {expect}）"
+        else:
+            verify_status = f"验证结果: {actual}"
 
     return {
         "ok": True,
-        "action_id": payload.get("id"),
-        "result": (result or "")[:400],
+        "action_id": tool_id,
+        "result": (result or "")[:4000],
         "verify": verify_status,
         "snapshot_id": sid,
     }
@@ -102,6 +120,7 @@ def main():
     parser.add_argument("--driver", default="")
     parser.add_argument("--name", default="")
     parser.add_argument("--payload-file", default="")
+    parser.add_argument("--nonce", default="")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
@@ -113,7 +132,7 @@ def main():
                 out = {"ok": False, "error": "缺少 --payload-file"}
             else:
                 with open(args.payload_file, "r", encoding="utf-8") as f:
-                    out = execute_payload(json.load(f))
+                    out = execute_payload(json.load(f), args.nonce)
         else:
             if not args.action:
                 out = {"ok": False, "error": "缺少 --action 或 --mode unc"}

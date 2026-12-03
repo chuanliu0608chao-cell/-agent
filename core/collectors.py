@@ -13,16 +13,25 @@ DISCOVERY_SERVICES = ["FDResPub", "fdPHost", "SSDPSRV", "upnphost"]
 def run_ps(command: str, timeout: int = 30) -> str:
     full_cmd = f"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {command}"
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             ["powershell", "-NoProfile", "-Command", full_cmd],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             encoding="utf-8",
             errors="replace",
             creationflags=0x08000000,
         )
-        return result.stdout.strip()
+        try:
+            stdout, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except Exception:
+                pass
+            return "[采集失败] 超时"
+        return stdout.strip()
     except Exception as e:
         return f"[采集失败] {e}"
 
@@ -93,9 +102,11 @@ if ($prof) {
         InterfaceIndex = $prof.InterfaceIndex
     }
 } else { $out.network = [ordered]@{} }
-$fw = @(Get-NetFirewallRule -DisplayGroup '文件和打印机共享' -ErrorAction SilentlyContinue | Where-Object {$_.Enabled -eq 'True'})
+$fwGroups = @('文件和打印机共享','File and Printer Sharing')
+$fwRules = @(foreach ($g in $fwGroups) { Get-NetFirewallRule -DisplayGroup $g -ErrorAction SilentlyContinue })
+$fw = @($fwRules | Where-Object {$_.Enabled -eq 'True'})
 $out.firewall = [ordered]@{
-    display_group = '文件和打印机共享'
+    display_group = ($fwGroups -join ' / ')
     enabled_count = $fw.Count
 }
 $out.discovery = [ordered]@{}
@@ -120,6 +131,16 @@ $dep = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Spooler' -Name
 $out.Spooler_DependOnService = if ($dep) { [string]$dep } else { '(未读取)' }
 $cnt = @(Get-ChildItem 'HKCU:\Printers\Connections' -ErrorAction SilentlyContinue).Count
 $out.HKCU_Connections = [string]$cnt
+# Windows Protected Print（WPP）策略：组策略状态 + 模式，enabled=1 时仅允许 Windows Ready Print 驱动
+$wppGp = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\WPP' -Name WindowsProtectedPrintGroupPolicyState -ErrorAction SilentlyContinue
+$out.WPP_GroupPolicyState = if ($wppGp) { [string]$wppGp.WindowsProtectedPrintGroupPolicyState } else { '(未设置/默认)' }
+$wppMode = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\WPP' -Name WindowsProtectedPrintMode -ErrorAction SilentlyContinue
+$out.WPP_Mode = if ($wppMode) { [string]$wppMode.WindowsProtectedPrintMode } else { '(未设置/默认)' }
+# Legacy 兼容：LanManager 认证级别 + 打印 RPC Named Pipe 协议回退
+$lm = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name LmCompatibilityLevel -ErrorAction SilentlyContinue
+$out.LmCompatibilityLevel = if ($lm) { [string]$lm.LmCompatibilityLevel } else { '(未设置/默认)' }
+$rpcPipe = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\RPC' -Name RpcUseNamedPipeProtocol -ErrorAction SilentlyContinue
+$out.RpcUseNamedPipeProtocol = if ($rpcPipe) { [string]$rpcPipe.RpcUseNamedPipeProtocol } else { '(未设置/默认)' }
 $out | ConvertTo-Json -Depth 4 -Compress
 '''
 
@@ -238,14 +259,16 @@ def collect_network_profile() -> Dict:
 
 def collect_firewall_rules() -> Dict:
     count = run_ps(
-        "(Get-NetFirewallRule -DisplayGroup '文件和打印机共享' -ErrorAction SilentlyContinue | "
-        "Where-Object {$_.Enabled -eq 'True'}).Count"
+        "$groups = @('文件和打印机共享','File and Printer Sharing'); $n = 0; "
+        "foreach ($g in $groups) { $n += @(Get-NetFirewallRule -DisplayGroup $g "
+        "-ErrorAction SilentlyContinue | Where-Object {$_.Enabled -eq 'True'}).Count }; $n"
     )
     try:
         enabled_count = int(count) if count.isdigit() else 0
     except Exception:
         enabled_count = 0
-    return {"display_group": "文件和打印机共享", "enabled_count": enabled_count}
+    return {"display_group": "文件和打印机共享 / File and Printer Sharing",
+            "enabled_count": enabled_count}
 
 
 def collect_discovery_services() -> Dict:
@@ -283,6 +306,22 @@ def collect_registry_print() -> Dict:
             "@(Get-ChildItem 'HKCU:\\Printers\\Connections' -ErrorAction SilentlyContinue).Count"
         )
         or "0",
+        "WPP_GroupPolicyState": _reg(
+            r"HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\WPP",
+            "WindowsProtectedPrintGroupPolicyState",
+        ),
+        "WPP_Mode": _reg(
+            r"HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\WPP",
+            "WindowsProtectedPrintMode",
+        ),
+        "LmCompatibilityLevel": _reg(
+            r"HKLM:\SYSTEM\CurrentControlSet\Control\Lsa",
+            "LmCompatibilityLevel",
+        ),
+        "RpcUseNamedPipeProtocol": _reg(
+            r"HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\RPC",
+            "RpcUseNamedPipeProtocol",
+        ),
     }
 
 

@@ -2,12 +2,18 @@
 """配置外置，不硬编码密钥"""
 import os
 import json
+import tempfile
 from pathlib import Path
 
-CONFIG_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "PrinterAgent"
+from core.paths import data_root
+
+CONFIG_DIR = data_root()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
+CONFIG_VERSION = 1
+
 DEFAULT_CONFIG = {
+    "config_version": CONFIG_VERSION,
     "ai": {
         "mode": "offline",
         "api_key": "",
@@ -16,7 +22,23 @@ DEFAULT_CONFIG = {
         "ollama_url": "http://localhost:11434",
         "ollama_model": "llama3.2",
     },
-    "ui": {"theme": "dark", "auto_start_diagnosis": False},
+    "ui": {"theme": "midnight", "auto_start_diagnosis": False},
+    "driver_catalog": {"enabled": False},
+    "file_server": {"root": "", "port": 17801, "token": "", "allow_upload": False},
+    "scan": {
+        "output_dir": "",
+        "profiles": [],
+        "last_device": "",
+        "share_name": "PrinterScan",
+    },
+    "experience": {
+        "auto_record": True,
+        "auto_adopt": True,
+        "auto_disable": True,
+        "learning_min_support": 2,
+        "learning_min_success": 0.6,
+        "learning_auto_confidence": 0.7,
+    },
     "role": "unknown",
 }
 
@@ -46,13 +68,31 @@ def load_config():
                 merged[k] = v
         return merged
     except Exception:
+        try:
+            if CONFIG_FILE.exists():
+                CONFIG_FILE.replace(CONFIG_FILE.with_suffix(".json.broken"))
+        except Exception:
+            pass
         return _deep_copy(DEFAULT_CONFIG)
 
 
 def save_config(config):
+    """原子写入：先落临时文件并刷盘，再用 os.replace 替换，避免断电写坏配置。"""
     ensure_config_dir()
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(config, f, ensure_ascii=False, indent=2)
+    payload = json.dumps(config, ensure_ascii=False, indent=2)
+    fd, tmp_path = tempfile.mkstemp(prefix="config-", suffix=".json", dir=str(CONFIG_DIR))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, CONFIG_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+        raise
 
 
 def get_ai_config():
