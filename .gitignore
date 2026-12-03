@@ -6,6 +6,8 @@ staging/
 staging_spec/
 staging_work/
 staging_work_h/
+staging_web/
+build_web/
 *.spec.bak
 
 # ---- Python 缓存 ----
@@ -22,6 +24,40 @@ pachat/
 # ---- 第三方程序逆向素材与设计稿（体积大，单独归档）----
 redesign/
 
+# ---- 外部转换器 / 便携工具（体积大，不入库）----
+tools/Filee/
+Filee-*.zip
+Filee-*-win-Setup.exe
+test.docx
+test.pdf
+
 # ---- 运行时产物 ----
 *.tmp
 *.bak
+# ---- 前端（Vite + Vue3）----
+frontend/node_modules/
+frontend/dist/
+
+# ---- 发布 / 构建输出（build.ps1 产物，不入库）----
+发布/
+release/
+
+# ---- 第三方便携工具（体积大，不入库；umioocr 由 core/bundled_tools.py 探测，缺失时前端灰显）----
+tools/umioocr/
+
+# ---- 第三方程序逆向素材（体积大，单独归档）----
+【1026】打印机复印扫描工具/
+
+# ---- Agent / 工具运行时目录 ----
+.codeartsdoer/
+.security/
+demo/
+
+# ---- 根目录一次性调试脚本 / 临时产物（损坏源码修复期间产生）----
+/_*.ps1
+/_*.txt
+/fix_*.py
+/find_*.py
+/check_remaining.py
+/replace_non_ascii.py
+/suspicious_lines.txt
