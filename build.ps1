@@ -1,14 +1,12 @@
 ﻿# -*- coding: utf-8 -*-
 # 打印机排障 Agent 打包脚本（PyInstaller）
-# 产物：dist/PrinterAgent.exe（普通权限主程序，无控制台）
+# 产物：dist/PrinterAgentWeb.exe（Web 主程序，无控制台）
 #       dist/PrinterAgentHelper.exe（提权 Helper，可控制台）
 # 两个 exe 放同一目录即可运行；修复动作由主程序通过 Start-Process -Verb RunAs 拉起 Helper 弹 UAC。
 #
-# 关键：新版 UI 采用「按页面拆分模块 + importlib 懒加载」，PyInstaller 静态分析看不到，
-# 所以统一用 --collect-submodules 把 ui/core/ai 整包收进来，新增页面无需再改本脚本
-# （历史上 ui.pages.toolbox、core.toolbox 就是这么漏打包导致切页报错的）。
+# 说明：旧版 Tkinter 界面（main.py / ui/）已移除，本脚本不再构建 PrinterAgent.exe。
 #
-# 另一个历史坑：程序正在运行时 dist\PrinterAgent.exe 被占用，旧脚本 Remove-Item 会直接抛错中断。
+# 历史坑：程序正在运行时 dist\PrinterAgentWeb.exe 被占用，旧脚本 Remove-Item 会直接抛错中断。
 # 现在改为：删不掉 dist 就自动构建到 staging\，两种产物都能用，不再让构建整体失败。
 $ErrorActionPreference = "Stop"
 $Py = "C:\Python312\python.exe"
@@ -37,23 +35,44 @@ if (Test-Path "dist") {
     }
 }
 
-Write-Host "==> [1/2] 打包主程序 PrinterAgent.exe (--windowed) ..." -ForegroundColor Cyan
-& $Py -m PyInstaller --noconfirm --onefile --windowed --name PrinterAgent `
-    --distpath $DistPath `
-    --collect-submodules ui `
-    --collect-submodules core `
-    --collect-submodules ai `
-    --hidden-import config `
-    main.py
-if ($LASTEXITCODE -ne 0) { throw "主程序打包失败: $LASTEXITCODE" }
+Write-Host "==> [1/2] 打包 Helper PrinterAgentHelper.exe (--uac-admin) ..." -ForegroundColor Cyan
 
-Write-Host "==> [2/2] 打包 Helper PrinterAgentHelper.exe (--uac-admin) ..." -ForegroundColor Cyan
+# Helper 只做提权动作与快照，不需要 pdfplumber/pandas 这类重依赖。
+# 不排除的话 PyInstaller 会顺着 core.manual_library -> pdfplumber -> pandas -> scipy
+# 把 torch / transformers / sklearn 整条链打进来（实测单文件 2.5 GB）。
+$Excludes = @(
+    'torch', 'torchvision', 'torchaudio', 'torchtext',
+    'transformers', 'sentencepiece', 'sklearn', 'scipy',
+    'pandas', 'matplotlib', 'numpy', 'tensorflow', 'keras',
+    'onnxruntime', 'soundfile', 'av', 'lightning', 'nltk',
+    'pytest', 'IPython', 'jupyter', 'notebook', 'grpc',
+    'opentelemetry', 'sqlalchemy', 'cloudpickle', 'fsspec',
+    'pdfplumber', 'pdfminer', 'openpyxl', 'win32com',
+    'networkx', 'optuna', 'huggingface_hub', 'datasets',
+    'narwhals', 'einops', 'sympy', 'jax', 'dask', 'cupy'
+)
+$ExcludeArgs = @()
+foreach ($m in $Excludes) { $ExcludeArgs += @('--exclude-module', $m) }
+
 & $Py -m PyInstaller --noconfirm --onefile --console --name PrinterAgentHelper `
     --uac-admin `
     --distpath $DistPath `
     --collect-submodules core `
-    elevated_helper.py
+    @ExcludeArgs `
+    elevated_helper.py 2>&1
 if ($LASTEXITCODE -ne 0) { throw "Helper 打包失败: $LASTEXITCODE" }
+
+$WebIndex = Join-Path $Root "frontend\dist\index.html"
+if (Test-Path $WebIndex) {
+    Write-Host "==> [2/2] 打包 Web 主程序 PrinterAgentWeb.exe ..." -ForegroundColor Cyan
+    & $Py -m PyInstaller --noconfirm --distpath $DistPath app_web.spec 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Web 主程序打包失败: $LASTEXITCODE" }
+}
+else {
+    Write-Host "==> [2/2] 跳过 Web 主程序：未找到 frontend\dist\index.html" -ForegroundColor Yellow
+    Write-Host "    请先执行：cd frontend; npm install; npm run build" -ForegroundColor Yellow
+}
 
 Write-Host "==> 打包完成，产物：" -ForegroundColor Green
 Get-ChildItem $DistPath | Select-Object Name, Length, LastWriteTime
+

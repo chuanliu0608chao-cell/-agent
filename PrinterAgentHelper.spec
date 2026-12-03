@@ -14,7 +14,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['torch', 'torchvision', 'torchaudio', 'torchtext', 'transformers', 'sentencepiece', 'sklearn', 'scipy', 'pandas', 'matplotlib', 'numpy', 'tensorflow', 'keras', 'onnxruntime', 'soundfile', 'av', 'lightning', 'nltk', 'pytest', 'IPython', 'jupyter', 'notebook', 'grpc', 'opentelemetry', 'sqlalchemy', 'cloudpickle', 'fsspec', 'pdfplumber', 'pdfminer', 'openpyxl', 'win32com', 'networkx', 'optuna', 'huggingface_hub', 'datasets', 'narwhals', 'einops', 'sympy', 'jax', 'dask', 'cupy'],
     noarchive=False,
     optimize=0,
 )
