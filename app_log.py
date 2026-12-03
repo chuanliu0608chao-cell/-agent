@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""应用日志与全局异常兜底。
+r"""应用日志与全局异常兜底。
 
 日志写入数据目录下的 logs\app.log（默认 %LOCALAPPDATA%\PrinterAgent\logs，
 便携模式为 exe 同级 PortableData\logs），轮转保留 5 份。

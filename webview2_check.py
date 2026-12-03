@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WebView2 运行时检测与引导（仅 Windows，入口前置调用）。
+r"""WebView2 运行时检测与引导（仅 Windows，入口前置调用）。
 
 背景：Web 版界面依赖 Microsoft Edge WebView2 运行时。Win11 自带；
 部分 Win7/Win10/精简系统没有——缺运行时时窗口能打开但整页全白，
@@ -7,7 +7,7 @@
 
 1. 判定运行时是否可用（任一命中即视为可用）：
    - 环境变量 PRINTER_AGENT_WEBVIEW2_RUNTIME 指向固定版运行时目录；
-   - 程序同级 WebView2Runtime\ 目录（固定版运行时，整目录随包分发）；
+   - 程序同级 WebView2Runtime 目录（固定版运行时，整目录随包分发）；
    - 系统注册表（Evergreen 运行时）或系统目录 msedgewebview2.exe；
 2. 缺失且同级 WebView2\ 目录里放了对应的安装程序
    （MicrosoftEdgeWebView2RuntimeInstaller-x64.exe 引导器或

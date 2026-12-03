@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""REA 逆向借鉴：打印机系统级操作动作。
+r"""REA 逆向借鉴：打印机系统级操作动作。
 
 借鉴自 setup_decrypted.exe 逆向成果 (G:\11-6\REA)：
   - VBS 端口创建 (prnport.vbs) + PowerShell Add-PrinterPort 回退
