@@ -61,3 +61,7 @@ demo/
 /check_remaining.py
 /replace_non_ascii.py
 /suspicious_lines.txt
+
+/_probe_*.py
+/_test_*.py
+/_verify_*.py
