@@ -1,0 +1,10 @@
+# 打印工作台可选依赖：不安装只影响批量打印与模板排版，不影响排障主功能
+# openpyxl 读 Excel；pypdf / pdfplumber 抽 PDF 文本；qrcode 生成手机打印二维码
+Pillow>=10.0
+pywin32>=306
+openpyxl>=3.1
+pypdf>=4.0
+pdfplumber>=0.11
+qrcode>=7.4
+# Web 前端（app_web.py）运行必需
+pywebview>=6.2

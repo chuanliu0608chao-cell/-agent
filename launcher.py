@@ -1,0 +1,226 @@
+# -*- coding: utf-8 -*-
+"""绿色单文件启动器：解压内置运行时并启动 Web 版。
+
+设计：
+- payload.zip 内嵌 Web / Helper 两个 exe；
+- 首次运行显示启动画面（背景图 + 图标 + 解压进度），解压到
+  %LOCALAPPDATA%\\PrinterAgent\\runtime\\<版本>；
+- payload 里任一 exe 缺失、或与 payload 记录大小不一致（重打包过），
+  都视为缓存失效，整目录重解压，保证拿到的永远是当前启动器对应的运行时；
+- 便携模式：exe 同级存在 portable.flag 时，把 PRINTER_AGENT_HOME 指向
+  同级 PortableData，数据全部落 U 盘（用户已显式设置该变量时不覆盖）；
+- 不做安装、不写注册表、不建快捷方式。
+"""
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+from core.paths import ENV_HOME, FLAG_NAME, PORTABLE_DIR
+from version import APP_VERSION
+
+FILES = ("PrinterAgentWeb.exe", "PrinterAgentHelper.exe")
+
+
+def _exe_dir() -> Path:
+    """启动器自身所在目录（便携 flag 与 assets 都在这里）。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def _meipass() -> Path:
+    """打包内嵌资源目录（payload.zip 在这里）。"""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parent
+
+
+def child_env() -> dict:
+    """传给 Web / Helper 子进程的环境变量。
+
+    便携模式（启动器同级有 portable.flag）时注入 PRINTER_AGENT_HOME，
+    让所有数据目录跟随 U 盘；用户已显式指定该变量时不覆盖。
+    """
+    env = os.environ.copy()
+    if not env.get(ENV_HOME):
+        flag = _exe_dir() / FLAG_NAME
+        if flag.is_file():
+            env[ENV_HOME] = str(_exe_dir() / PORTABLE_DIR)
+    return env
+
+
+def _runtime_dir() -> Path:
+    root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    return root / "PrinterAgent" / "runtime" / APP_VERSION
+
+
+def _payload() -> Path:
+    return _meipass() / "payload.zip"
+
+
+def _runtime_ready() -> bool:
+    """缓存可用条件：payload 里的 exe 都在，且大小与 payload 记录一致。
+
+    版本号不变但 exe 重打包（内容/大小变化）时，旧缓存一律视为失效，
+    避免用户拿到上一轮的旧程序。缺 .ready 标记但文件齐全时顺手补写。
+    """
+    target = _runtime_dir()
+    try:
+        payload = _payload()
+        if not payload.is_file():
+            return False
+        with zipfile.ZipFile(payload) as archive:
+            for name in FILES:
+                info = archive.getinfo(name)
+                on_disk = target / name
+                if not on_disk.is_file():
+                    return False
+                if on_disk.stat().st_size != info.file_size:
+                    return False
+    except Exception:
+        return False
+    marker = target / ".ready"
+    if not marker.is_file():
+        try:
+            marker.write_text("ok", encoding="utf-8")
+        except Exception:
+            return False
+    return True
+
+
+def _ensure_runtime(progress=None) -> Path:
+    target = _runtime_dir()
+    if _runtime_ready():
+        return target
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(_payload()) as archive:
+        infos = archive.infolist()
+        total = len(infos)
+        for index, info in enumerate(infos, 1):
+            archive.extract(info, target)
+            if progress:
+                progress(index, total)
+    (target / ".ready").write_text("ok", encoding="utf-8")
+    return target
+
+
+def _show_splash_and_extract() -> Path:
+    """首次运行时显示启动画面；Tk 不可用时由调用方回退无界面解压。"""
+    import threading
+    import time
+    import tkinter as tk
+
+    base = _meipass()
+    hold = float(os.environ.get("PRINTER_AGENT_SPLASH_HOLD", "2.5"))
+    started = time.time()
+    root = tk.Tk()
+    root.overrideredirect(True)
+    root.configure(bg="#18181B")
+
+    width, height = 720, 480
+    x = max(0, (root.winfo_screenwidth() - width) // 2)
+    y = max(0, (root.winfo_screenheight() - height) // 2)
+    root.geometry("{}x{}+{}+{}".format(width, height, x, y))
+    try:
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+
+    canvas = tk.Canvas(root, width=width, height=height, highlightthickness=0,
+                       bg="#18181B")
+    canvas.pack()
+
+    try:
+        bg = tk.PhotoImage(file=str(base / "assets" / "splash_bg.png"))
+        canvas.create_image(width // 2, height // 2, image=bg, anchor="center")
+        root.image_bg = bg
+    except Exception:
+        pass
+
+    try:
+        icon = tk.PhotoImage(file=str(base / "assets" / "splash_icon.png"))
+        icon = icon.subsample(2)
+        canvas.create_image(96, 80, image=icon, anchor="center")
+        root.image_icon = icon
+    except Exception:
+        pass
+
+    canvas.create_text(152, 64, text="打印机排障 Agent", anchor="w",
+                       fill="#E4E4E7", font=("Microsoft YaHei UI", 20, "bold"))
+    canvas.create_text(152, 92, anchor="w",
+                       text="v{} · 正在准备运行环境".format(APP_VERSION),
+                       fill="#C4C4CC", font=("Microsoft YaHei UI", 9))
+
+    bar_x, bar_y, bar_w, bar_h = 56, 410, 200, 8
+    canvas.create_rectangle(bar_x, bar_y, bar_x + bar_w, bar_h,
+                            fill="#3A3A46", outline="")
+    fill = canvas.create_rectangle(bar_x, bar_y, bar_x, bar_y + bar_h,
+                                   fill="#7C5CFF", outline="")
+    status = canvas.create_text(56, 436, anchor="w",
+                                text="正在解压运行环境…",
+                                fill="#D4D4D8",
+                                font=("Microsoft YaHei UI", 9))
+
+    result = {}
+
+    def report(done, total):
+        ratio = (done / total) if total else 1
+        canvas.coords(fill, bar_x, bar_y,
+                      bar_x + int(bar_w * ratio), bar_y + bar_h)
+        canvas.itemconfigure(status, text="正在解压 {}/{}".format(done, total))
+        root.update_idletasks()
+
+    def work():
+        try:
+            result["path"] = _ensure_runtime(report)
+        except Exception as exc:
+            result["error"] = exc
+        finally:
+            remain = hold - (time.time() - started)
+            if remain > 0:
+                time.sleep(remain)
+            try:
+                root.after(0, root.destroy)
+            except Exception:
+                pass
+
+    threading.Thread(target=work, daemon=True).start()
+    root.mainloop()
+
+    if "error" in result:
+        raise result["error"]
+    return result["path"]
+
+
+def _launch() -> int:
+    if _runtime_ready():
+        target = _runtime_dir()
+    else:
+        try:
+            target = _show_splash_and_extract()
+        except Exception:
+            try:
+                target = _ensure_runtime()
+            except Exception:
+                return 2
+
+    web = target / "PrinterAgentWeb.exe"
+    if not web.is_file():
+        return 3
+
+    try:
+        process = subprocess.Popen([str(web)] + sys.argv[1:], cwd=str(target),
+                                   env=child_env())
+        try:
+            code = process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            return 0
+        return code
+    except Exception:
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(_launch())
