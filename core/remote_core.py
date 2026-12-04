@@ -81,7 +81,7 @@ def check_host(host: str, user: str = "", password: str = "",
                 result["ok"] = True
                 result["details"].append("authentication OK")
             else:
-                result["details"].append(f"auth failed: {r.stderr[:200]}")
+                result["details"].append(f"auth failed: {r.std_err[:200]}")
         except Exception as exc:
             result["details"].append(f"connection error: {exc}")
     else:
