@@ -65,3 +65,8 @@ demo/
 /_probe_*.py
 /_test_*.py
 /_verify_*.py
+
+# ---- 覆盖率工具产物 ----
+.coverage
+.coverage.*
+htmlcov/
