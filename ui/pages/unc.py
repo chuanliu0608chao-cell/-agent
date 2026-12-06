@@ -23,8 +23,8 @@ class UncPage(Page):
     title = "共享打印机映射"
     subtitle = "把 \\\\主机\\共享 映射为本机 Local Port，绕过共享驱动下发失败"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.step = 0
         self.host = tk.StringVar(master=self)
         self.share = tk.StringVar(master=self)

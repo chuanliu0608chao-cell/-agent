@@ -28,8 +28,8 @@ class ToolboxPage(Page):
     title = "实用工具箱"
     subtitle = "Spooler 控制 / 队列清理 / 打印机与驱动 / 局域网与 IP —— 全部走白名单与提权 Helper"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.data: Dict[str, Any] = {}
         self.logs: List[str] = []
         self._busy = False

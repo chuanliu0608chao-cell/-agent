@@ -16,8 +16,8 @@ class SnapshotPage(Page):
     title = "快照管理"
     subtitle = "注册表分支 + 服务状态 + 网络配置的回滚点"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.selected = None
         self.snaps = []
         self.add_header_button("还原所选", self._restore_selected, "secondary")

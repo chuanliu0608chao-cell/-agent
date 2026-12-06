@@ -16,8 +16,8 @@ class KnowledgePage(Page):
     title = "错误码知识库"
     subtitle = "搜索错误码或中文现象，查看根因、必查证据与建议动作"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.query = tk.StringVar(master=self, value="")
         self.scene = "全部"
         self.selected = None

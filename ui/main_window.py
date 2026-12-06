@@ -25,36 +25,40 @@ from ui.theme import (
 from ui.widgets import Button
 
 APP_TITLE = "打印机排障 Agent"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 
-# (页面键, 导航图标, 导航文案)  —— 顺序即侧栏顺序
+# 主标签：5 个（v3.1 收敛）。顺序即侧栏顺序。
 NAV_SPEC = [
-    ("dashboard", "dashboard", "工作台"),
-    ("diagnosis", "pulse", "智能诊断"),
-    ("evidence", "layers", "诊断证据"),
+    ("diagnose", "pulse", "诊断"),
     ("repair", "repair", "智能修复"),
-    ("toolbox", "printer", "实用工具箱"),
-    ("snapshots", "history", "快照管理"),
-    ("knowledge", "book", "错误码知识库"),
-    ("decision", "tree", "故障决策树"),
-    ("unc", "share", "共享打印机映射"),
-    ("ai", "spark", "AI 分析"),
-    ("settings", "gear", "系统设置"),
+    ("toolbox", "printer", "工具箱"),
+    ("knowledge", "book", "知识库"),
+    ("settings", "gear", "设置"),
 ]
 
-# 懒加载：页面类在首次切换时才导入，缩短冷启动
+# 主标签 → 宿主页类（内含旧页面作为子页签，定义见 ui/pages/sections.py）
 PAGE_CLASSES = {
-    "dashboard": ("ui.pages.dashboard", "DashboardPage"),
-    "diagnosis": ("ui.pages.diagnosis", "DiagnosisPage"),
-    "evidence": ("ui.pages.evidence", "EvidencePage"),
-    "repair": ("ui.pages.repair", "RepairPage"),
-    "toolbox": ("ui.pages.toolbox", "ToolboxPage"),
-    "snapshots": ("ui.pages.snapshots", "SnapshotPage"),
-    "knowledge": ("ui.pages.knowledge", "KnowledgePage"),
-    "decision": ("ui.pages.decision", "DecisionPage"),
-    "unc": ("ui.pages.unc", "UncPage"),
-    "ai": ("ui.pages.ai_analysis", "AiPage"),
-    "settings": ("ui.pages.settings", "SettingsPage"),
+    "diagnose": ("ui.pages.sections", "DiagnoseSection"),
+    "repair": ("ui.pages.sections", "RepairSection"),
+    "toolbox": ("ui.pages.sections", "ToolboxSection"),
+    "knowledge": ("ui.pages.sections", "KnowledgeSection"),
+    "settings": ("ui.pages.sections", "SettingsSection"),
+}
+
+# 旧页面键 → (主标签, 子页签)。旧代码与跨页跳转里的 navigate("evidence") 等
+# 一律走这张表落到「宿主页 + 对应子页签」，调用方无需改动。
+LEGACY_NAV = {
+    "dashboard": ("diagnose", "overview"),
+    "diagnosis": ("diagnose", "diagnosis"),
+    "evidence": ("diagnose", "evidence"),
+    "repair": ("repair", "center"),
+    "snapshots": ("repair", "snapshots"),
+    "toolbox": ("toolbox", "toolbox"),
+    "unc": ("toolbox", "unc"),
+    "knowledge": ("knowledge", "knowledge"),
+    "decision": ("knowledge", "decision"),
+    "ai": ("knowledge", "ai"),
+    "settings": ("settings", "settings"),
 }
 
 ROLE_KEYS = ("printer_host", "client", "local")
@@ -100,7 +104,7 @@ class MainWindow:
 
         self._build()
         self._dark_title_bar()
-        self.show_page("dashboard")
+        self.navigate("diagnose")
 
     # ------------------------------------------------------------------ 布局
     def _build(self):
@@ -132,7 +136,7 @@ class MainWindow:
         box.pack(side="left", anchor="n", pady=(6, 0))
         tk.Label(box, text=APP_TITLE, bg=c["sidebar"], fg=c["text"],
                  font=ui_font(11, "bold"), anchor="w").pack(fill="x")
-        tk.Label(box, text="v{} · 只读诊断 + 分级修复".format(APP_VERSION), bg=c["sidebar"],
+        tk.Label(box, text="v{} · 诊断修复一体 · 白名单执行".format(APP_VERSION), bg=c["sidebar"],
                  fg=c["text_muted"], font=ui_font(8), anchor="w").pack(fill="x")
 
         tk.Frame(side, bg=c["border"], height=1).pack(fill="x", padx=SP["lg"], pady=(SP["sm"], SP["sm"]))
@@ -251,8 +255,35 @@ class MainWindow:
 
     # ------------------------------------------------------------------ 路由
     def navigate(self, key: str):
-        """导航入口（NavItem 回调直接指向本方法）。返回目标页面实例。"""
-        return self.show_page(key)
+        """导航入口。
+
+        旧页面键（含与主标签同名的 repair/toolbox/knowledge/settings）一律经
+        LEGACY_NAV 落到「宿主页 + 对应子页签」，返回实际展示的子页签实例；
+        仅 diagnose（无同名旧键）直接走主标签。侧栏与历史调用点都走这里。
+        """
+        if key in LEGACY_NAV:
+            main_key, sub_key = LEGACY_NAV[key]
+            self.show_page(main_key)
+            self._switch_sub(main_key, sub_key)
+            return self.legacy_page(key)
+        if key in PAGE_CLASSES:
+            return self.show_page(key)
+        return None
+
+    def _switch_sub(self, main_key: str, sub_key: str):
+        section = self._pages.get(main_key)
+        if section is not None and hasattr(section, "switch_to"):
+            section.switch_to(sub_key)
+
+    def legacy_page(self, key: str):
+        """取旧页面键对应的子页签实例（不存在则创建，不切换可见性）。"""
+        if key not in LEGACY_NAV:
+            return None
+        main_key, sub_key = LEGACY_NAV[key]
+        section = self._pages.get(main_key)
+        if section is None:
+            return None
+        return getattr(section, "_ensure_sub", lambda _k: None)(sub_key)
 
     def show_page(self, key: str):
         if key not in PAGE_CLASSES:
@@ -293,8 +324,10 @@ class MainWindow:
         return page
 
     def page(self, key: str):
-        """取已实例化的页面；未创建返回 None（调用方需判空）。"""
-        return self._pages.get(key)
+        """取已实例化的页面；旧键返回对应子页签实例；未创建返回 None。"""
+        if key in self._pages:
+            return self._pages[key]
+        return self.legacy_page(key)
 
     def current_page(self):
         return self._pages.get(self._current_key) if self._current_key else None
@@ -310,8 +343,9 @@ class MainWindow:
         self._refresh_topbar()
 
     def start_diagnosis(self):
-        """顶栏「开始诊断」：切到诊断页并立即开跑（页面不在则由页面自身处理）。"""
-        page = self.show_page("diagnosis")
+        """顶栏「开始诊断」：切到诊断页签并立即开跑（页面不在则由页面自身处理）。"""
+        self.navigate("diagnosis")
+        page = self.legacy_page("diagnosis")
         if page is not None and hasattr(page, "start"):
             self.root.after(80, page.start)
 

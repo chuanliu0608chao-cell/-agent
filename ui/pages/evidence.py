@@ -39,8 +39,8 @@ class EvidencePage(Page):
     title = "诊断证据"
     subtitle = "左：分层结论　右：该层采集到的原始值与判定依据"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.selected = 0
         self.show_raw = tk.BooleanVar(master=self, value=False)
         self.add_header_button("复制原始 JSON", self._copy_raw, "ghost")

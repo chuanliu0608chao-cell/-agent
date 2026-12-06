@@ -27,8 +27,8 @@ class DashboardPage(Page):
     title = "工作台"
     subtitle = "本机打印环境总览"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.add_header_button("导出报告", self._export, "ghost")
         self.add_header_button("查看证据", lambda: app.navigate("evidence"), "secondary")
         self.add_header_button("智能诊断", lambda: app.navigate("diagnosis"), "primary", icon="pulse")

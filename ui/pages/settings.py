@@ -19,8 +19,8 @@ class SettingsPage(Page):
     title = "系统设置"
     subtitle = "AI 引擎与界面主题；配置保存在本地 config.json"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         ai = api.get_ai_config()
         self.mode = tk.StringVar(master=self, value=ai.get("mode", "offline"))
         self.base_url = tk.StringVar(master=self, value=ai.get("base_url", ""))

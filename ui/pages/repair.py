@@ -40,8 +40,8 @@ class RepairPage(Page):
     title = "智能修复"
     subtitle = "8 个白名单动作；每次执行都会拉起 Helper 并由 UAC 确认"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self._busy = False
         self.results = {}
         self.add_header_button("快照管理", lambda: app.navigate("snapshots"), "ghost")

@@ -34,8 +34,8 @@ class DiagnosisPage(Page):
     title = "智能诊断"
     subtitle = "只读采集本机打印环境，结论完全由内核判定"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self._stage = None
         self._busy = False
         self._fix_busy = False

@@ -21,8 +21,8 @@ class AiPage(Page):
     title = "AI 分析"
     subtitle = "AI 是维修顾问：输出根因假设与建议，不触碰系统"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.output = ""
         self.busy = False
         self.error_code = tk.StringVar(master=self)

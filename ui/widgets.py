@@ -135,6 +135,7 @@ class Button(tk.Canvas):
         "danger": ("fail_soft", "fail", "fail", "fail"),
         "success": ("pass_soft", "pass", "pass", "pass"),
         "caution": ("warn_soft", "warn", "warn", "warn"),
+        "tab": ("primary_soft", "primary_soft", "primary_soft", "primary"),
     }
 
     def __init__(self, parent, text, command=None, variant="secondary", c=None,
@@ -195,8 +196,10 @@ class Button(tk.Canvas):
         h = self._ch
         pad = 1
         outline = ""
-        if self.variant in ("secondary",) and self._enabled:
+        if self.variant == "secondary" and self._enabled:
             outline = self.c.get("border", "#22304A")
+        if self.variant == "tab" and self._enabled:
+            outline = self.c.get("primary", "#4A9EFF")
         if self.variant == "danger" and self._enabled:
             outline = self.c.get("fail", "#EF4444")
         if self.variant == "success" and self._enabled:
@@ -249,6 +252,12 @@ class Button(tk.Canvas):
     def set_enabled(self, enabled: bool):
         self._enabled = bool(enabled)
         self.configure(cursor="hand2" if enabled else "arrow")
+        self._draw()
+
+    def set_variant(self, variant: str):
+        """切换视觉变体（tab 选中态等场景），保持尺寸不变。"""
+        if variant in self.VARIANTS:
+            self.variant = variant
         self._draw()
 
     def set_text(self, text: str):

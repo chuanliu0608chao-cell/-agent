@@ -40,8 +40,8 @@ class DecisionPage(Page):
     title = "故障决策树"
     subtitle = "按现象逐步收缩范围；节点与跳转关系来自内核"
 
-    def __init__(self, parent, app):
-        super().__init__(parent, app)
+    def __init__(self, parent, app, embedded: bool = False):
+        super().__init__(parent, app, embedded)
         self.node = api.tree_start()
         self.path = []
         self.tab = "wizard"
