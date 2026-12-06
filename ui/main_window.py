@@ -25,7 +25,7 @@ from ui.theme import (
 from ui.widgets import Button
 
 APP_TITLE = "打印机排障 Agent"
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.2.0"
 
 # 主标签：5 个（v3.1 收敛）。顺序即侧栏顺序。
 NAV_SPEC = [

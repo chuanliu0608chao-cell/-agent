@@ -26,7 +26,6 @@ class AiPage(Page):
         self.output = ""
         self.busy = False
         self.error_code = tk.StringVar(master=self)
-        self.add_header_button("AI 设置", lambda: app.navigate("settings"), "ghost")
         self.add_header_button("执行分析", self.run_analysis, "primary", icon="spark")
 
     def refresh(self):

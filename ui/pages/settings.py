@@ -178,8 +178,10 @@ class SettingsPage(Page):
 
         row = tk.Frame(inner, bg=c["card"])
         row.pack(fill="x")
-        for key, label, desc in [("midnight", "深蓝灰（默认）", "深蓝底 + 蓝色主操作色"),
-                                 ("graphite", "石墨高对比", "中性灰，适合投屏")]:
+        for key, label, desc in [
+            ("pantum", "奔图专业风（浅色）", "白底 + 奔图蓝主操作色，适合日常办公"),
+            ("midnight", "深蓝灰（默认）", "深蓝底 + 蓝色主操作色"),
+            ("graphite", "石墨高对比", "中性灰，适合投屏")]:
             self._theme_card(row, key, label, desc)
 
         tk.Label(inner, text="切换后立即生效，并写入 config.json 的 ui.theme 键。",

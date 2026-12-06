@@ -44,8 +44,6 @@ class RepairPage(Page):
         super().__init__(parent, app, embedded)
         self._busy = False
         self.results = {}
-        self.add_header_button("快照管理", lambda: app.navigate("snapshots"), "ghost")
-        self.add_header_button("查看证据", lambda: app.navigate("evidence"), "ghost")
 
     # ---------------------------------------------------------------- 刷新
     def refresh(self):

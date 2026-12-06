@@ -47,6 +47,16 @@ class ToolboxPage(Page):
         self.gw_var = tk.StringVar(value="")
         self.dns_var = tk.StringVar(value="")
 
+        # USB 打印机一键添加 (v3.2)
+        self.usb_loading = False
+        self.usb_data: Dict[str, Any] = {}
+        self.usb_name_var = tk.StringVar(value="")
+        self.usb_driver_var = tk.StringVar(value="")
+        self.usb_share_var = tk.BooleanVar(value=False)
+        self.usb_share_name_var = tk.StringVar(value="")
+        self.usb_msg = ""
+        self.usb_msg_ok = False
+
         self.log_box: Optional[tk.Frame] = None
         self.add_header_button("刷新", self.reload, "primary")
 
@@ -96,6 +106,8 @@ class ToolboxPage(Page):
         self._render(fast=True)
         self._loading = True
         api.load_toolbox(self._on_loaded, self._on_fast_error, self)
+        # USB 检测独立于主采集，尽早触发，让"一键添加"区块尽快显示状态
+        self.usb_reload()
 
     # ---------------------------------------------------------------- 结构
     def _card(self, title: str, sub: str = "") -> tk.Frame:
@@ -139,6 +151,7 @@ class ToolboxPage(Page):
         self.clear_body()
         self._render_spooler()
         self._render_printers()
+        self._render_usb()
         if fast:
             c = self.c
             tk.Label(self.body, text="驱动 / 网卡 / IP 配置正在补充采集…", bg=c["app"],
@@ -229,6 +242,206 @@ class ToolboxPage(Page):
                             "删除后需重新添加；「删除网络打印机连接」只清 \\\\主机\\共享名 形式的连接。",
                  bg=c["card"], fg=c["text_muted"], font=ui_font(8),
                  justify="left", wraplength=940).pack(anchor="w", pady=(6, 0))
+
+    # ---------------------------------------------------------------- USB 打印机一键添加
+    def _render_usb(self):
+        c = self.c
+        inner = self._card("USB 打印机一键添加",
+                           "插上 USB 打印机 → 自动装驱动 → 添加打印机 → 可选配置共享")
+
+        # 检测区
+        detect_row = tk.Frame(inner, bg=c["card"])
+        detect_row.pack(fill="x")
+        tk.Label(detect_row, text="状态", bg=c["card"], fg=c["text_secondary"],
+                 font=ui_font(9), width=8, anchor="w").pack(side="left")
+
+        devices = self.usb_data.get("usb_devices") or []
+        if self.usb_loading:
+            state_txt = "正在检测 USB 打印机…"
+            state_color = c["text_muted"]
+        elif devices:
+            names = [d.get("FriendlyName") or d.get("InstanceId") or "未知设备" for d in devices]
+            state_txt = "检测到 {} 台：{}".format(len(devices), "、".join(names[:3]))
+            state_color = c["pass"]
+        else:
+            state_txt = "未检测到 USB 打印设备（请确认已插好并开机）"
+            state_color = c["warn"]
+        tk.Label(detect_row, text=state_txt, bg=c["card"], fg=state_color,
+                 font=ui_font(9), anchor="w").pack(side="left")
+
+        Button(detect_row, "重新检测", command=self.usb_reload, variant="ghost",
+               c=c, height=26, width=90, font_size=8).pack(side="right")
+
+        if self.usb_msg:
+            msg_color = c["pass"] if self.usb_msg_ok else c["fail"]
+            tk.Label(inner, text=self.usb_msg, bg=c["card"], fg=msg_color,
+                     font=ui_font(8), justify="left", anchor="w",
+                     wraplength=940).pack(fill="x", pady=(6, 0))
+
+        divider(inner, c)
+
+        # 配置区
+        def row(label, var, width=28):
+            r = tk.Frame(inner, bg=c["card"])
+            r.pack(fill="x", pady=2)
+            tk.Label(r, text=label, bg=c["card"], fg=c["text_secondary"],
+                     font=ui_font(9), width=8, anchor="w").pack(side="left")
+            self._entry(r, var, width).pack(side="left", fill="x", expand=True)
+            return r
+
+        row("打印机名", self.usb_name_var)
+        if not self.usb_name_var.get():
+            self.usb_name_var.set("USB Printer")
+
+        # 驱动选择
+        drv_row = tk.Frame(inner, bg=c["card"])
+        drv_row.pack(fill="x", pady=2)
+        tk.Label(drv_row, text="驱动", bg=c["card"], fg=c["text_secondary"],
+                 font=ui_font(9), width=8, anchor="w").pack(side="left")
+        drivers = self.usb_data.get("drivers") or []
+        driver_names = [d.get("Name") for d in drivers if d.get("Name")]
+        if driver_names:
+            om = tk.OptionMenu(drv_row, self.usb_driver_var, *["（自动匹配）"] + driver_names)
+            om.configure(bg=c["input"], fg=c["text"], activebackground=c["card_hover"],
+                         activeforeground=c["text"], highlightthickness=1,
+                         highlightbackground=c["border"], relief="flat",
+                         font=ui_font(9), width=30)
+            om["menu"].configure(bg=c["card"], fg=c["text"], font=ui_font(9))
+            om.pack(side="left", fill="x", expand=True)
+            tk.Label(drv_row, text="留空=自动，从驱动商店匹配", bg=c["card"],
+                     fg=c["text_muted"], font=ui_font(8)).pack(side="right", padx=(6, 0))
+        else:
+            tk.Label(drv_row, text="（本机驱动商店为空，添加时将尝试自动匹配）",
+                     bg=c["card"], fg=c["text_muted"], font=ui_font(8)).pack(side="left")
+
+        # 共享选项
+        share_row = tk.Frame(inner, bg=c["card"])
+        share_row.pack(fill="x", pady=2)
+        tk.Checkbutton(share_row, text="同时配置为共享打印机", variable=self.usb_share_var,
+                       command=self._usb_toggle_share, bg=c["card"], fg=c["text_secondary"],
+                       selectcolor=c["input"], activebackground=c["card"],
+                       activeforeground=c["text"], highlightthickness=0,
+                       font=ui_font(9)).pack(side="left")
+        self.usb_share_row = row("共享名", self.usb_share_name_var)
+        if not self.usb_share_name_var.get():
+            self.usb_share_name_var.set("USB_Printer")
+        self._usb_toggle_share(initial=True)
+
+        acts = tk.Frame(inner, bg=c["card"])
+        acts.pack(fill="x", pady=(SP["sm"], 0))
+        Button(acts, "一键添加打印机", command=self.usb_add, variant="primary",
+               c=c, height=32, width=180).pack(side="left")
+        tk.Label(acts, text="执行前会弹出变更计划 + UAC；添加成功后可立即打印测试页",
+                 bg=c["card"], fg=c["text_muted"], font=ui_font(8)).pack(side="left", padx=(10, 0))
+
+        tk.Label(inner, text="说明：驱动商店已有匹配驱动时自动安装；若系统无匹配驱动，"
+                            "请先在「打印驱动」区确认或到设备管理器手动安装。",
+                 bg=c["card"], fg=c["text_muted"], font=ui_font(8),
+                 justify="left", wraplength=940).pack(anchor="w", pady=(6, 0))
+
+    def _usb_toggle_share(self, initial: bool = False):
+        """显隐共享名输入行。"""
+        if not hasattr(self, "usb_share_row"):
+            return
+        if self.usb_share_var.get():
+            self.usb_share_row.pack(fill="x", pady=2)
+        else:
+            self.usb_share_row.pack_forget()
+
+    def usb_reload(self):
+        if self.usb_loading:
+            return
+        self.usb_loading = True
+        self.usb_msg = ""
+        api.usb_detect(self._usb_on_done, self._usb_on_error, self)
+
+    def _usb_on_done(self, data):
+        self.usb_loading = False
+        self.usb_data = data or {}
+        self._render_all_safe()
+
+    def _usb_on_error(self, exc):
+        self.usb_loading = False
+        self.usb_msg = "检测失败：{}".format(exc)
+        self.usb_msg_ok = False
+        self._render_all_safe()
+
+    def usb_add(self):
+        if self._busy:
+            messagebox.showinfo("请稍候", "上一个动作还在执行中。")
+            return
+        if not self.usb_data.get("usb_devices"):
+            messagebox.showwarning("未检测到 USB 打印机",
+                                   "请先确认打印机已通过 USB 连接并开机，然后点「重新检测」。")
+            return
+        name = self.usb_name_var.get().strip()
+        share = self.usb_share_name_var.get().strip() if self.usb_share_var.get() else ""
+        driver = self.usb_driver_var.get().strip()
+        if driver == "（自动匹配）":
+            driver = ""
+        try:
+            plan = api.usb_build_plan(name, share, self.usb_share_var.get(), driver or None)
+        except ValueError as exc:
+            messagebox.showerror("参数不合法", str(exc))
+            return
+
+        lines = [
+            "即将一键添加 USB 打印机：",
+            "",
+            "  打印机名：{}".format(plan["printer_name"]),
+            "  端口：自动分配（USB001…）",
+            "  驱动：{}".format(plan["driver_name"] or "自动匹配（从驱动商店）"),
+        ]
+        if plan["make_shared"]:
+            lines += [
+                "  共享名：{}".format(plan["share_name"]),
+                "  共享：是（\\\\主机名\\{} 局域网可访问）".format(plan["share_name"]),
+            ]
+        else:
+            lines += ["  共享：否（仅本机使用）"]
+        lines += [
+            "",
+            "执行时会弹出 UAC；完成后自动验证打印机存在与端口绑定。",
+            "快照可还原注册表/服务/网络，但打印机对象与驱动不在快照范围，请知悉。",
+        ]
+        if not messagebox.askokcancel("确认 USB 一键添加", "\n".join(lines), icon="warning"):
+            return
+
+        self._busy = True
+        self.usb_msg = "正在执行一键添加（可能弹出 UAC，请稍候）…"
+        self.usb_msg_ok = False
+        self._render_all_safe()
+        api.usb_execute(plan, self._usb_add_done, self._usb_add_error, self)
+
+    def _usb_add_done(self, result):
+        self._busy = False
+        if isinstance(result, dict) and result.get("ok"):
+            verify = str(result.get("verify") or "")
+            if "验证通过" in verify:
+                self.usb_msg = "✅ 一键添加成功：{}（端口 {}）".format(
+                    result.get("printer_name", ""), result.get("port", ""))
+                self.usb_msg_ok = True
+                messagebox.showinfo("添加成功",
+                                    "打印机「{}」已添加并验证通过。\n\n"
+                                    "可到「系统和打印机」打印测试页确认。".format(
+                                        result.get("printer_name", "")))
+            else:
+                self.usb_msg = "⚠️ 已执行，但验证结果：{}".format(verify)
+                self.usb_msg_ok = False
+                messagebox.showwarning("需人工确认", verify)
+        else:
+            err = (result or {}).get("error") if isinstance(result, dict) else str(result)
+            self.usb_msg = "添加失败：{}".format(err or "未知错误")
+            self.usb_msg_ok = False
+            messagebox.showerror("添加失败", err or str(result))
+        self.usb_reload()
+
+    def _usb_add_error(self, exc):
+        self._busy = False
+        self.usb_msg = "执行异常：{}".format(exc)
+        self.usb_msg_ok = False
+        self._render_all_safe()
+        messagebox.showerror("执行异常", str(exc))
 
     # ---------------------------------------------------------------- 驱动
     def _render_drivers(self):

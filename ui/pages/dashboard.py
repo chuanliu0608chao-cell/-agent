@@ -29,9 +29,7 @@ class DashboardPage(Page):
 
     def __init__(self, parent, app, embedded: bool = False):
         super().__init__(parent, app, embedded)
-        self.add_header_button("导出报告", self._export, "ghost")
-        self.add_header_button("查看证据", lambda: app.navigate("evidence"), "secondary")
-        self.add_header_button("智能诊断", lambda: app.navigate("diagnosis"), "primary", icon="pulse")
+        self.add_header_button("导出报告", self._export, "secondary")
 
     # ------------------------------------------------------------ 刷新
     def refresh(self):
@@ -103,10 +101,8 @@ class DashboardPage(Page):
         right = tk.Frame(inner, bg=c["card"])
         right.pack(side="right", padx=(SP["xl"], 0))
         if out:
-            Button(right, "查看诊断证据", command=lambda: self.app.navigate("evidence"),
-                   variant="primary", c=c, height=40, width=150, bold=True).pack()
             Button(right, "重新诊断", command=lambda: self.app.navigate("diagnosis"),
-                   variant="ghost", c=c, height=30, width=150).pack(pady=(SP["sm"], 0))
+                   variant="primary", c=c, height=40, width=150, icon="pulse", bold=True).pack()
         else:
             Button(right, "开始诊断", command=lambda: self.app.navigate("diagnosis"),
                    variant="primary", c=c, height=40, width=150, icon="pulse", bold=True).pack()
@@ -181,9 +177,6 @@ class DashboardPage(Page):
                  font=ui_font(12, "bold")).pack(side="left")
         tk.Label(head, text="结论由内核判定规则产生，界面只负责呈现",
                  bg=c["app"], fg=c["text_muted"], font=ui_font(8)).pack(side="left", padx=(10, 0))
-        if out:
-            Button(head, "重新诊断", command=lambda: self.app.navigate("diagnosis"),
-                   variant="ghost", c=c, height=28, font_size=9).pack(side="right")
 
         if not out:
             box = tk.Frame(self.body, bg=c["app"], highlightbackground=c["border"],

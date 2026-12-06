@@ -363,9 +363,43 @@ PALETTES: Dict[str, Dict[str, str]] = {
         "text_secondary": "#B3BAC4",
         "text_muted": "#7C838D",
     },
+    # 奔图风格专业浅色（白底 + 蓝主色，大量留白，适合打印机管理工具）
+    "pantum": {
+        # 骨架
+        "app": "#F5F7FA",
+        "sidebar": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "surface_alt": "#EEF2F7",
+        # 卡片与描边
+        "card": "#FFFFFF",
+        "card_hover": "#F0F4FA",
+        "border": "#D0D8E2",
+        "border_strong": "#B8C2D0",
+        "divider": "#E4E9F0",
+        "input": "#FFFFFF",
+        # 主操作（奔图蓝 #1877F2）
+        "primary": "#1877F2",
+        "primary_hover": "#0D66D5",
+        "primary_press": "#0A58C1",
+        "primary_soft": "#E8F0FE",
+        "on_primary": "#FFFFFF",
+        # 状态语义
+        "pass": "#27AE60",
+        "pass_soft": "#E8F8EF",
+        "warn": "#E6A100",
+        "warn_soft": "#FFF8E1",
+        "fail": "#E74C3C",
+        "fail_soft": "#FDEDEC",
+        "unknown": "#8D99AE",
+        "unknown_soft": "#F3F4F6",
+        # 三级文字
+        "text": "#1C2434",
+        "text_secondary": "#5C6B7E",
+        "text_muted": "#9AA4B2",
+    },
 }
 
-DEFAULT_THEME = "midnight"
+DEFAULT_THEME = "pantum"
 THEME_NAMES = tuple(PALETTES.keys())
 
 

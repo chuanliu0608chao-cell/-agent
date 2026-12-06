@@ -44,7 +44,6 @@ class DiagnosisPage(Page):
         self._pre_fix_outcome = None  # 计划执行前的 outcome（用于复诊对比）
         self._ai_pre_text = ""        # 修复前 AI 分析文本
         self._ai_post_text = ""       # 修复后 AI 分析文本
-        self.add_header_button("查看证据", lambda: app.navigate("evidence"), "ghost")
 
     # ------------------------------------------------------------ 刷新
     def refresh(self):

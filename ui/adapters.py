@@ -576,3 +576,25 @@ def execute_tool(action_id: str, on_done, on_error, widget):
 def execute_payload_tool(tool_id: str, params: Dict, on_done, on_error, widget):
     """参数化动作（IP 配置）：命令在内核消毒后生成，经 Helper 提权执行。"""
     run_async(widget, lambda: _tb().run_elevated_tool(tool_id, params), on_done, on_error)
+
+
+# ------------------------------------------------------------------ USB 打印机一键添加 (v3.2)
+def _usb():
+    import core.usb_printer as usb
+    return usb
+
+
+def usb_detect(on_done, on_error, widget):
+    """只读检测：USB 打印设备、已占用端口、驱动商店候选、已有打印机。"""
+    run_async(widget, _usb().detect, on_done, on_error)
+
+
+def usb_build_plan(printer_name: str, share_name: str, make_shared: bool,
+                   driver_name: Optional[str] = None) -> Dict:
+    """消毒并生成可读的一键添加计划。"""
+    return _usb().build_add_plan(printer_name, share_name, make_shared, driver_name)
+
+
+def usb_execute(plan: Dict, on_done, on_error, widget):
+    """提权执行一键添加：装驱动(可选) + 添加打印机 + 可选共享。"""
+    run_async(widget, lambda: _usb().run_usb_add(plan), on_done, on_error)
