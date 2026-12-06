@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""工作台：总览 + 八层检查卡片。所有数值来自最近一次真实诊断。"""
+"""工作台：总览 + 九层检查卡片。所有数值来自最近一次真实诊断。"""
 import tkinter as tk
 
 import ui.adapters as api
@@ -18,6 +18,7 @@ LAYER_META = [
     ("6. 防火墙规则", "文件和打印机共享规则", "check"),
     ("7. 网络发现", "FDResPub / fdPHost / SSDPSRV / upnphost", "search"),
     ("8. 注册表策略", "RPC 认证等级与 PnP 限制", "gear"),
+    ("9. 打印队列", "队列中是否存在未完成作业", "list"),
 ]
 
 
@@ -125,7 +126,7 @@ class DashboardPage(Page):
         c = self.c
         out = self.app.outcome
         counts = out.counts() if out else None
-        total = len(out.layers) if out else 8
+        total = len(out.layers) if out else 9
 
         grid = tk.Frame(self.body, bg=c["app"])
         grid.pack(fill="x", pady=(0, SP["lg"]))
@@ -176,7 +177,7 @@ class DashboardPage(Page):
         out = self.app.outcome
         head = tk.Frame(self.body, bg=c["app"])
         head.pack(fill="x", pady=(0, SP["md"]))
-        tk.Label(head, text="八层检查", bg=c["app"], fg=c["text"],
+        tk.Label(head, text="九层检查", bg=c["app"], fg=c["text"],
                  font=ui_font(12, "bold")).pack(side="left")
         tk.Label(head, text="结论由内核判定规则产生，界面只负责呈现",
                  bg=c["app"], fg=c["text_muted"], font=ui_font(8)).pack(side="left", padx=(10, 0))
@@ -189,7 +190,7 @@ class DashboardPage(Page):
                            highlightthickness=1)
             box.pack(fill="both", expand=True)
             empty_state(box, c, "还没有诊断数据",
-                        "执行一次诊断后，这里会显示 8 层检查的真实结论。\n"
+                        "执行一次诊断后，这里会显示 9 层检查的真实结论。\n"
                         "界面不会在没有数据时填充任何默认值。", icon="pulse")
             return
 

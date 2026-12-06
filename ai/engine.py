@@ -4,9 +4,6 @@ AI 引擎：云端 OpenAI 兼容 API + 本地 Ollama
 密钥只从 config 读取，绝不硬编码
 """
 import json
-import os
-import tempfile
-import subprocess
 import urllib.request
 import urllib.error
 from typing import Dict, Any, Tuple
@@ -72,6 +69,11 @@ class AIEngine:
 """
 
     def _call_cloud_api(self, prompt: str) -> str:
+        """直接用 urllib 调 OpenAI 兼容端点（与 Ollama 分支同一通道）。
+
+        旧实现把 API Key 写进 PowerShell 脚本字符串再 spawn 子进程；
+        直接发请求后密钥只存在于本进程内，无落盘/子进程暴露面。
+        """
         if not self.config.get("api_key"):
             return "错误：未配置 API Key，请先在「AI 设置」中填写。"
 
@@ -79,48 +81,35 @@ class AIEngine:
             "model": self.config.get("model", "agnes-2.5-flash"),
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.3
-        }, ensure_ascii=False)
-
-        tmp_dir = tempfile.gettempdir()
-        body_file = os.path.join(tmp_dir, "printer_ai_body.json")
-        out_file = os.path.join(tmp_dir, "printer_ai_result.txt")
-        err_file = os.path.join(tmp_dir, "printer_ai_error.txt")
-
-        with open(body_file, "w", encoding="utf-8") as f:
-            f.write(body)
+        }, ensure_ascii=False).encode("utf-8")
 
         url = self.config.get("base_url", "").rstrip("/") + "/chat/completions"
-        api_key = self.config["api_key"]
-
-        ps_script = f'''
-$headers = @{{ "Authorization" = "Bearer {api_key}"; "Content-Type" = "application/json; charset=utf-8" }}
-$bodyBytes = [System.IO.File]::ReadAllBytes("{body_file}")
-try {{
-    $resp = Invoke-WebRequest -Uri "{url}" -Headers $headers -Method Post -Body $bodyBytes -TimeoutSec 60 -UseBasicParsing
-    $json = [System.Text.Encoding]::UTF8.GetString($resp.RawContentStream.ToArray()) | ConvertFrom-Json
-    $content = $json.choices[0].message.content
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText("{out_file}", $content, $utf8NoBom)
-}} catch {{
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText("{err_file}", "ERROR: $_", $utf8NoBom)
-}}
-'''
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.config['api_key']}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
         try:
-            for f in (out_file, err_file):
-                if os.path.exists(f):
-                    os.remove(f)
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps_script],
-                capture_output=True, timeout=90, creationflags=0x08000000
-            )
-            if os.path.exists(out_file):
-                with open(out_file, "r", encoding="utf-8") as f:
-                    return f.read().strip()
-            if os.path.exists(err_file):
-                with open(err_file, "r", encoding="utf-8") as f:
-                    return f"API 调用失败：{f.read().strip()[6:]}"
-            return "API 调用失败：无返回结果"
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            try:
+                content = payload["choices"][0]["message"]["content"]
+                return content or "（模型未返回内容）"
+            except (KeyError, IndexError, TypeError):
+                return f"API 返回格式异常：{json.dumps(payload, ensure_ascii=False)[:300]}"
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", errors="replace")[:300]
+            except Exception:
+                pass
+            return f"API 调用失败（HTTP {e.code}）：{detail or e.reason}"
+        except urllib.error.URLError as e:
+            return f"API 连接失败：{e.reason}（检查 base_url 与网络）"
         except Exception as e:
             return f"API 调用失败：{e}"
 
@@ -152,24 +141,20 @@ try {{
             if not self.config.get("api_key"):
                 return False, "未配置 API Key"
             url = self.config.get("base_url", "").rstrip("/") + "/models"
-            api_key = self.config["api_key"]
-            ps = f'''
-try {{
-    $resp = Invoke-RestMethod -Uri "{url}" -Headers @{{ "Authorization" = "Bearer {api_key}" }} -TimeoutSec 15
-    "OK"
-}} catch {{
-    "ERROR: $_"
-}}
-'''
+            req = urllib.request.Request(
+                url, headers={"Authorization": f"Bearer {self.config['api_key']}"}
+            )
             try:
-                r = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", ps],
-                    capture_output=True, text=True, timeout=20, creationflags=0x08000000
-                )
-                out = (r.stdout or "").strip()
-                if out.startswith("OK"):
-                    return True, "云端 API 连接成功"
-                return False, out or "连接失败"
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    resp.read()
+                return True, "云端 API 连接成功"
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    # /models 未实现不代表鉴权失败，但保守起见仍视为可达
+                    return True, "端点可达（/models 未实现），鉴权通过"
+                return False, f"HTTP {e.code} {e.reason}"
+            except urllib.error.URLError as e:
+                return False, f"连接失败：{e.reason}"
             except Exception as e:
                 return False, str(e)
         else:

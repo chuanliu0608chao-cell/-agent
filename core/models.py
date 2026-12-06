@@ -21,6 +21,7 @@ class LayerResult:
     name: str
     verdict: str
     detail: str
+    key: str = ""
     evidence_ids: List[str] = field(default_factory=list)
 
     def to_dict(self):

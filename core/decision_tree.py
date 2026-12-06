@@ -96,30 +96,50 @@ DECISION_TREE: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# 层级关键字 → 建议动作 ID（映射到 core/actions.py 现有白名单）
-# 顺序即优先级：更具体/更专属的关键词在前，避免 "网络发现" 被 "网络" 抢占。
-_LAYER_ACTION_ORDER: List[tuple] = [
-    ("发现", "enable_discovery"),
-    ("spooler", "restart_spooler"),
-    ("队列", "clear_queue_and_restart"),
-    ("防火墙", "enable_firewall_rules"),
-    ("网络", "set_network_private"),
-    ("依赖", "restart_spooler"),
-]
+# 层级稳定 key → 建议动作 ID（映射到 core/actions.py 现有白名单）
+# 匹配一律按 LayerResult.key（analyzers 写入的稳定 id）；
+# 老数据（无 key 字段）用 LAYER_NAME_FALLBACK 按层名前缀回退。
+LAYER_KEY_ACTION: Dict[str, str] = {
+    "spooler": "restart_spooler",
+    "dependencies": "restart_spooler",
+    "queue": "clear_queue_and_restart",
+    "network": "set_network_private",
+    "firewall": "enable_firewall_rules",
+    "discovery": "enable_discovery",
+    # registry / printers / drivers：需要人工判断，无白名单动作
+}
+
+# 无 key 字段的旧数据回退映射（层名前缀 → key）
+LAYER_NAME_FALLBACK: Dict[str, str] = {
+    "1": "spooler", "spooler": "spooler",
+    "2": "dependencies", "依赖": "dependencies",
+    "9": "queue", "队列": "queue",
+    "5": "network", "网络配置": "network",
+    "6": "firewall", "防火墙": "firewall",
+    "7": "discovery", "发现": "discovery",
+}
 
 
-def _match_action(layer_name: str):
-    name_l = (layer_name or "").lower()
-    for key, aid in _LAYER_ACTION_ORDER:
-        if key.lower() in name_l:
-            return aid
-    return None
+def layer_key(layer) -> str:
+    """取层的稳定 key；老数据没有 key 时按层名前缀回退。"""
+    key = getattr(layer, "key", "") or (layer.get("key", "") if isinstance(layer, dict) else "")
+    if key:
+        return key
+    name = getattr(layer, "name", "") or (layer.get("name", "") if isinstance(layer, dict) else "")
+    for prefix, k in LAYER_NAME_FALLBACK.items():
+        if name.startswith(prefix) or prefix in name:
+            return k
+    return ""
+
+
+def _match_action(layer):
+    return LAYER_KEY_ACTION.get(layer_key(layer))
 
 
 def build_recommendations(role: str = "unknown", layers: List[Any] = None) -> List[Dict[str, Any]]:
     """根据角色 + 分层结果生成建议步骤列表。
 
-    每步：{step, verdict, layer, action_id, action_name}
+    每步：{step, verdict, layer, layer_key, action_id, action_name}
     仅对 WARN/FAIL 层给出建议；UNKNOWN 给出提示性建议。
     """
     layers = layers or []
@@ -130,7 +150,8 @@ def build_recommendations(role: str = "unknown", layers: List[Any] = None) -> Li
             continue
         name = getattr(layer, "name", "")
         detail = getattr(layer, "detail", "")
-        action_id = _match_action(name)
+        key = layer_key(layer)
+        action_id = _match_action(layer)
         action_name = ""
         if action_id:
             act = get_action_by_id(action_id)
@@ -140,6 +161,7 @@ def build_recommendations(role: str = "unknown", layers: List[Any] = None) -> Li
             "step": f"{name}：{detail}",
             "verdict": layer.verdict,
             "layer": name,
+            "layer_key": key,
             "action_id": action_id,
             "action_name": action_name,
         })

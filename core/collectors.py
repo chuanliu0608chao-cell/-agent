@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 from datetime import datetime
 from core.models import DiagnosisData
@@ -340,35 +341,55 @@ def probe_target(target_path: str) -> Dict:
 
 
 def collect_all(role: str = "unknown", target: str = "") -> DiagnosisData:
-    """主采集路径：5 个合并 PowerShell 块，替代串行 29 次 run_ps。"""
+    """主采集路径：5 个 PowerShell 块彼此独立，线程池并行采集。
+
+    原来串行 5 块（每块 30s 超时，最坏 ~150s）；并行后总耗时 ≈ 最慢一块
+    （通常 8–30s）。各块只写 data 的独立字段，无共享可变状态。
+    目标探测（probe_target）依赖 DNS/TCP 且与 5 块独立，一并纳入并行。
+    """
     data = DiagnosisData(
         timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         role=role,
     )
 
-    b1 = _parse_json(run_ps(_BLOCK_SYSTEM_SPOOLER)) or {}
+    blocks = {
+        "b1": _BLOCK_SYSTEM_SPOOLER,
+        "b2": _BLOCK_PRINTERS,
+        "b3": _BLOCK_NETWORK,
+        "b4": _BLOCK_REGISTRY,
+        "b5": _BLOCK_SMB_EVENTS,
+    }
+    results: Dict[str, Any] = {}
+
+    def _run(key: str):
+        return key, _parse_json(run_ps(blocks[key]))
+
+    with ThreadPoolExecutor(max_workers=len(blocks)) as pool:
+        futures = [pool.submit(_run, k) for k in blocks]
+        for fut in futures:
+            key, parsed = fut.result()
+            results[key] = parsed or {}
+
+    b1, b2, b3, b4, b5 = results["b1"], results["b2"], results["b3"], results["b4"], results["b5"]
+
     data.system = b1.get("system") or {}
     sp = b1.get("spooler") or {}
     if not isinstance(sp.get("dependencies"), dict):
         sp["dependencies"] = {}
     data.spooler = sp
 
-    b2 = _parse_json(run_ps(_BLOCK_PRINTERS)) or {}
     data.printers = b2.get("printers") or []
     data.drivers = b2.get("drivers") or []
     data.ports = b2.get("ports") or []
     data.jobs = b2.get("jobs") or []
 
-    b3 = _parse_json(run_ps(_BLOCK_NETWORK)) or {}
     data.network = b3.get("network") or {}
     data.firewall = b3.get("firewall") or {}
     disc = b3.get("discovery") or {}
     data.discovery = disc if isinstance(disc, dict) else {}
 
-    b4 = _parse_json(run_ps(_BLOCK_REGISTRY)) or {}
     data.registry = b4 if isinstance(b4, dict) else {}
 
-    b5 = _parse_json(run_ps(_BLOCK_SMB_EVENTS)) or {}
     data.smb = {
         "client": b5.get("client") or {},
         "server": b5.get("server") or {},

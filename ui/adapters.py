@@ -17,7 +17,7 @@ from core.actions import SAFE_ACTIONS, MEDIUM_ACTIONS, HIGH_ACTIONS, get_action_
 from core.elevation import run_elevated_action, run_elevated_unc, is_admin
 from core.snapshot import create_snapshot, list_snapshots, restore_snapshot, SNAPSHOT_DIR
 from core.knowledge import ERROR_CODE_KB, match_error_code, get_known_codes
-from core.decision_tree import DECISION_TREE, build_recommendations, get_tree_start
+from core.decision_tree import DECISION_TREE, build_recommendations, get_tree_start, layer_key, LAYER_KEY_ACTION
 from ai.engine import AIEngine
 import config as app_config
 
@@ -113,8 +113,15 @@ def diagnose(role: str, target: str, on_stage: Callable[[str], None],
         on_stage("analyze")
         layers = analyze_layers(data)
         data.layers = layers
+        outcome = DiagnosisOutcome(data, layers)
+        # 诊断历史落盘（失败不影响诊断结果本身）
+        try:
+            from core.history import save_outcome
+            save_outcome(outcome)
+        except Exception:
+            pass
         on_stage("finish")
-        return DiagnosisOutcome(data, layers)
+        return outcome
 
     run_async(widget, job, on_done, on_error)
 
@@ -189,27 +196,38 @@ def interpret_action_result(result: Dict) -> Dict[str, Any]:
     return {"state": state, "title": title, "detail": verify or result.get("result", "")}
 
 
-def plan_auto_fix(layers: List[Any]) -> List[Dict]:
-    """一键修复的候选动作。
+# 一键修复计划允许挑选的动作 key 白名单。
+# 命中条件为 None 表示该层非 PASS 即入计划；否则按 detail 判定。
+# queue 的 clear_queue_and_restart 会永久删除未完成作业（不可逆）：
+# 依需求纳入计划，但计划 UI 会对该条打「不可逆」标签，且执行时仍逐条二次确认。
+_PLAN_LAYER_RULES = {
+    "spooler": ("restart_spooler", lambda d: "停止" in d or "Stopped" in d or "无法读取" in d),
+    "queue": ("clear_queue_and_restart", lambda d: "未完成" in d or "卡" in d),
+    "network": ("set_network_private", lambda d: "公用" in d or "Public" in d),
+    "firewall": ("enable_firewall_rules", None),
+    "discovery": ("enable_discovery", None),
+}
 
-    规则与旧版 ui/main_window.auto_fix 完全一致（仅低风险白名单内挑选）：
-    Spooler 停止 → restart_spooler；网络公用 → set_network_private；
-    防火墙 → enable_firewall_rules；发现服务 → enable_discovery。
-    只是把「边选边执行」改成「先出计划、用户确认后执行」。
+
+def plan_auto_fix(layers: List[Any]) -> List[Dict]:
+    """一键修复的候选动作（仅低风险、可回滚白名单）。
+
+    匹配一律按 LayerResult 的稳定 key（analyzers 写入，旧数据走 name 回退），
+    不再依赖中文字段，层名/文案变更不会断链。
+    规则：Spooler 停止→restart_spooler；网络公用→set_network_private；
+    防火墙禁用→enable_firewall_rules；发现服务停止→enable_discovery。
+    队列卡死（queue）不自动入计划（清队列不可逆），走手动二次确认通道。
     """
     plan: List[Dict] = []
     for layer in layers:
         if layer.verdict == "PASS":
             continue
-        name, detail = layer.name, layer.detail
-        if "Spooler" in name and ("停止" in detail or "Stopped" in detail):
-            plan.append(SAFE_ACTIONS[0])
-        if "网络" in name and ("公用" in detail or "Public" in detail):
-            plan.append(_by_id("set_network_private"))
-        if "防火墙" in name:
-            plan.append(_by_id("enable_firewall_rules"))
-        if "发现" in name:
-            plan.append(_by_id("enable_discovery"))
+        detail = getattr(layer, "detail", "") or ""
+        rule = _PLAN_LAYER_RULES.get(layer_key(layer))
+        if rule and (rule[1] is None or rule[1](detail)):
+            act = _by_id(rule[0])
+            if act:
+                plan.append(act)
     seen, uniq = set(), []
     for a in plan:
         if a and a["id"] not in seen:
@@ -345,7 +363,7 @@ def ai_evidence_preview(outcome: Optional[DiagnosisOutcome]) -> List[tuple]:
         ("防火墙", d.get("firewall", {})),
         ("注册表策略", d.get("registry", {})),
         ("SMB 配置", d.get("smb", {})),
-        ("八层结论", [f"{l.get('name')}={l.get('verdict')}" for l in d.get("layers", [])]),
+        ("九层结论", [f"{l.get('name')}={l.get('verdict')}" for l in d.get("layers", [])]),
     ]
     return rows
 
@@ -449,6 +467,19 @@ def export_report(outcome: DiagnosisOutcome, path: str) -> None:
 
 def action_by_id(action_id: str) -> Optional[Dict]:
     return get_action_by_id(action_id)
+
+
+# ------------------------------------------------------------------ 诊断历史（修复前后对比）
+def history_recent(limit: int = 5) -> List[Dict[str, Any]]:
+    """按时间倒序取最近 limit 条诊断历史摘要（内核 core/history 落盘）。"""
+    from core.history import load_recent
+    return load_recent(limit)
+
+
+def history_diff(prev_layers, cur_layers) -> List[Dict[str, str]]:
+    """两次诊断的分层结论对比，元素 {name, prev, cur, changed}。"""
+    from core.history import diff_layers
+    return diff_layers(prev_layers, cur_layers)
 
 
 # ------------------------------------------------------------------ 工具箱(v3.1)

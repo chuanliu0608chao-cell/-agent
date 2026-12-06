@@ -164,7 +164,7 @@ class AiPage(Page):
 
         initial = self.output or (
             "点击右上角「执行分析」开始。\n\n"
-            "AI 会读取本次诊断的证据摘要（系统信息、Spooler、网络、防火墙、注册表、SMB、八层结论），"
+            "AI 会读取本次诊断的证据摘要（系统信息、Spooler、网络、防火墙、注册表、SMB、九层结论），"
             "给出根因假设与建议步骤。\n\n"
             "AI 不会执行任何命令；所有系统修改都必须回到「智能修复」走白名单 + Helper。")
         self.out_text.insert("1.0", initial)

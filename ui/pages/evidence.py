@@ -20,6 +20,7 @@ LAYER_FIELDS = {
     "6. 防火墙规则": ["firewall"],
     "7. 网络发现": ["discovery"],
     "8. 注册表策略": ["registry"],
+    "9. 打印队列": ["jobs"],
 }
 
 
@@ -185,7 +186,7 @@ class EvidencePage(Page):
                      "spooler.path": "可执行路径", "printers": "打印机清单",
                      "drivers": "驱动清单", "network": "网络配置", "firewall": "防火墙",
                      "discovery": "发现服务", "registry": "注册表值",
-                     "spooler.dependencies": "依赖服务"}.get(path, path)
+                     "spooler.dependencies": "依赖服务", "jobs": "打印队列作业"}.get(path, path)
             text = self._pretty(value)
             kv_row(inner, label, text, c,
                    mono=isinstance(value, (dict, str)), wrap=600)
@@ -242,6 +243,8 @@ class EvidencePage(Page):
                         "Windows 服务：4 个发现服务"),
             "8. 注册表策略": ("RpcAuthnLevelPrivacyEnabled=1 或 RestrictDriverInstallation…=1 → WARN",
                          r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Print"),
+            "9. 打印队列": ("存在非 Ready 状态作业 → FAIL；队列为空或全部就绪 → PASS",
+                         "Get-PrintJob · 作业状态非 0/Ready 即视为未完成"),
         }
         cond, obj = rules.get(layer.name, ("—", "—"))
         kv_row(inner, "判定条件", cond, c, wrap=600, pady=4)

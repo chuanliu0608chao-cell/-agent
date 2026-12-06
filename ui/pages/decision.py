@@ -270,7 +270,7 @@ class DecisionPage(Page):
         head.pack(fill="x", pady=(0, SP["sm"]))
         tk.Label(head, text="按诊断结果生成的排查顺序", bg=c["app"], fg=c["text"],
                  font=ui_font(12, "bold")).pack(side="left")
-        tk.Label(head, text=f"{len(steps)} 步 · 依据本次八层结论自动排序",
+        tk.Label(head, text=f"{len(steps)} 步 · 依据本次九层结论自动排序",
                  bg=c["app"], fg=c["text_muted"], font=ui_font(8)).pack(side="left", padx=(10, 0))
 
         if not steps:
