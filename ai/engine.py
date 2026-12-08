@@ -9,7 +9,7 @@ import tempfile
 import subprocess
 import urllib.request
 import urllib.error
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 
 from config import get_ai_config
 
@@ -19,10 +19,21 @@ class AIEngine:
         self.config = config or get_ai_config()
 
     def analyze(self, diagnosis_data: Any, error_code: str = "") -> str:
+        """只读顾问模式：输入诊断数据，输出纯文本建议。"""
         prompt = self._build_prompt(diagnosis_data, error_code)
+        messages = [{"role": "user", "content": prompt}]
+        result = self.chat(messages)
+        return result.get("content") or "（模型未返回内容）"
+
+    def chat(self, messages: List[Dict[str, Any]],
+             tools: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """Agent 模式：多轮对话 + tool calling。
+
+        返回：{"content": str, "tool_calls": [...]} （tool_calls 可能为空列表）
+        """
         if self.config.get("mode") == "cloud":
-            return self._call_cloud_api(prompt)
-        return self._call_ollama(prompt)
+            return self._call_cloud_chat(messages, tools)
+        return self._call_ollama_chat(messages, tools)
 
     def _build_prompt(self, data: Any, error_code: str = "") -> str:
         # 兼容 DiagnosisData 对象或 dict
@@ -71,58 +82,53 @@ class AIEngine:
 - 优先建议低风险的排查和修复动作
 """
 
+    # ---------------------------------------------------------------- HTTP 基础
+    def _post_json(self, body: Dict[str, Any], timeout: int = 120) -> Tuple[Optional[Dict[str, Any]], str]:
+        """向 OpenAI 兼容接口 POST，返回 (json, error_text)。不依赖 PowerShell 子进程。"""
+        url = self.config.get("base_url", "").rstrip("/") + "/chat/completions"
+        api_key = self.config.get("api_key", "")
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={
+                "Authorization": "Bearer " + api_key,
+                "Content-Type": "application/json; charset=utf-8",
+                "Accept": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+            return json.loads(raw), ""
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = exc.read().decode("utf-8", "replace")
+            except Exception:
+                detail = ""
+            return None, "HTTP {} {} {}".format(exc.code, exc.reason, detail[:500]).strip()
+        except urllib.error.URLError as exc:
+            return None, "网络连接失败：{}".format(getattr(exc, "reason", exc))
+        except Exception as exc:
+            return None, "{}: {}".format(type(exc).__name__, exc)
+
     def _call_cloud_api(self, prompt: str) -> str:
         if not self.config.get("api_key"):
             return "错误：未配置 API Key，请先在「AI 设置」中填写。"
 
-        body = json.dumps({
+        body = {
             "model": self.config.get("model", "agnes-2.5-flash"),
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.3
-        }, ensure_ascii=False)
-
-        tmp_dir = tempfile.gettempdir()
-        body_file = os.path.join(tmp_dir, "printer_ai_body.json")
-        out_file = os.path.join(tmp_dir, "printer_ai_result.txt")
-        err_file = os.path.join(tmp_dir, "printer_ai_error.txt")
-
-        with open(body_file, "w", encoding="utf-8") as f:
-            f.write(body)
-
-        url = self.config.get("base_url", "").rstrip("/") + "/chat/completions"
-        api_key = self.config["api_key"]
-
-        ps_script = f'''
-$headers = @{{ "Authorization" = "Bearer {api_key}"; "Content-Type" = "application/json; charset=utf-8" }}
-$bodyBytes = [System.IO.File]::ReadAllBytes("{body_file}")
-try {{
-    $resp = Invoke-WebRequest -Uri "{url}" -Headers $headers -Method Post -Body $bodyBytes -TimeoutSec 60 -UseBasicParsing
-    $json = [System.Text.Encoding]::UTF8.GetString($resp.RawContentStream.ToArray()) | ConvertFrom-Json
-    $content = $json.choices[0].message.content
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText("{out_file}", $content, $utf8NoBom)
-}} catch {{
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText("{err_file}", "ERROR: $_", $utf8NoBom)
-}}
-'''
+            "temperature": 0.3,
+        }
+        data, err = self._post_json(body, timeout=90)
+        if err:
+            return f"API 调用失败：{err}"
         try:
-            for f in (out_file, err_file):
-                if os.path.exists(f):
-                    os.remove(f)
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps_script],
-                capture_output=True, timeout=90, creationflags=0x08000000
-            )
-            if os.path.exists(out_file):
-                with open(out_file, "r", encoding="utf-8") as f:
-                    return f.read().strip()
-            if os.path.exists(err_file):
-                with open(err_file, "r", encoding="utf-8") as f:
-                    return f"API 调用失败：{f.read().strip()[6:]}"
-            return "API 调用失败：无返回结果"
-        except Exception as e:
-            return f"API 调用失败：{e}"
+            return (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+        except Exception as exc:
+            return f"解析响应失败：{exc}"
 
     def _call_ollama(self, prompt: str) -> str:
         url = self.config.get("ollama_url", "http://localhost:11434").rstrip("/") + "/api/generate"
@@ -152,26 +158,26 @@ try {{
             if not self.config.get("api_key"):
                 return False, "未配置 API Key"
             url = self.config.get("base_url", "").rstrip("/") + "/models"
-            api_key = self.config["api_key"]
-            ps = f'''
-try {{
-    $resp = Invoke-RestMethod -Uri "{url}" -Headers @{{ "Authorization" = "Bearer {api_key}" }} -TimeoutSec 15
-    "OK"
-}} catch {{
-    "ERROR: $_"
-}}
-'''
+            req = urllib.request.Request(
+                url,
+                headers={"Authorization": "Bearer " + self.config["api_key"],
+                         "Accept": "application/json"},
+                method="GET",
+            )
             try:
-                r = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", ps],
-                    capture_output=True, text=True, timeout=20, creationflags=0x08000000
-                )
-                out = (r.stdout or "").strip()
-                if out.startswith("OK"):
-                    return True, "云端 API 连接成功"
-                return False, out or "连接失败"
-            except Exception as e:
-                return False, str(e)
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    raw = resp.read().decode("utf-8", "replace")
+                try:
+                    data = json.loads(raw)
+                    models = [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict)]
+                except Exception:
+                    models = []
+                suffix = "，可用模型：" + ", ".join(models[:5]) if models else ""
+                return True, "云端 API 连接成功" + suffix
+            except urllib.error.HTTPError as exc:
+                return False, "HTTP {} {}（请检查 API Key / base_url）".format(exc.code, exc.reason)
+            except Exception as exc:
+                return False, "连接失败：{}".format(exc)
         else:
             url = self.config.get("ollama_url", "http://localhost:11434").rstrip("/") + "/api/tags"
             try:
@@ -181,3 +187,57 @@ try {{
                     return True, f"Ollama 连接正常，已安装模型：{', '.join(models) if models else '无'}"
             except Exception as e:
                 return False, f"Ollama 连接失败：{e}"
+
+    # ---------------------------------------------------------------- Agent chat（tool calling）
+    def _call_cloud_chat(self, messages, tools) -> Dict[str, Any]:
+        if not self.config.get("api_key"):
+            return {"content": "错误：未配置 API Key。", "tool_calls": []}
+
+        body: Dict[str, Any] = {
+            "model": self.config.get("model", "agnes-2.5-flash"),
+            "messages": messages,
+            "temperature": 0.3,
+        }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+
+        data, err = self._post_json(body, timeout=120)
+        if err:
+            return {"content": "云端 API 调用失败：{}".format(err), "tool_calls": []}
+
+        try:
+            choice = data.get("choices", [{}])[0].get("message", {})
+            content = choice.get("content") or ""
+            tool_calls = choice.get("tool_calls") or []
+            return {"content": content, "tool_calls": tool_calls}
+        except Exception as exc:
+            return {"content": f"解析响应失败：{exc}", "tool_calls": []}
+
+    def _call_ollama_chat(self, messages, tools) -> Dict[str, Any]:
+        url = self.config.get("ollama_url", "http://localhost:11434").rstrip("/") + "/api/chat"
+        body: Dict[str, Any] = {
+            "model": self.config.get("ollama_model", "llama3.2"),
+            "messages": messages,
+            "stream": False,
+        }
+        if tools:
+            body["tools"] = tools
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+            msg = result.get("message", {})
+            content = msg.get("content") or ""
+            tool_calls = msg.get("tool_calls") or []
+            return {"content": content, "tool_calls": tool_calls}
+        except urllib.error.URLError:
+            return {"content": "本地 Ollama 未运行。请先启动 ollama serve，或切换到云端 API 模式。",
+                    "tool_calls": []}
+        except Exception as e:
+            return {"content": f"Ollama 调用失败：{e}", "tool_calls": []}

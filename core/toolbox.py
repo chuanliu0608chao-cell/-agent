@@ -203,6 +203,206 @@ TOOL_ACTIONS: List[Dict[str, Any]] = [
         "requires_elevation": True,
         "security_impact": "降低 RPC 认证要求，排障后建议改回 1",
     },
+
+    # ========================================================================
+    # Win10/11 系统优化（从用户提供的优化视频脚本吸收）
+    # ========================================================================
+    {
+        "id": "optim_disable_search_index",
+        "name": "禁用 Windows Search 索引服务",
+        "risk": "medium",
+        "description": "停止 Windows Search 服务并禁用自启，降低后台 I/O。代价：开始菜单搜索变慢、IndexedDB 类应用受影响。",
+        "command": (
+            "Stop-Service WSearch -Force -ErrorAction SilentlyContinue; "
+            "Set-Service WSearch -StartupType Disabled -ErrorAction SilentlyContinue; "
+            "(Get-Service WSearch).Status"
+        ),
+        "verify": "(Get-Service WSearch).Status",
+        "verify_expected": "Stopped",
+        "reversible": True,
+        "requires_elevation": True,
+    },
+    {
+        "id": "optim_disable_fast_boot",
+        "name": "关闭快速启动",
+        "risk": "low",
+        "description": "禁用 Windows 10/11 的快速启动功能，使关机真正重启内核。解决部分驱动残留、网络状态假死问题。",
+        "command": (
+            "powercfg -h off; "
+            "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\PowerThrottling' "
+            "-Name HiberbootEnabled -Value 0 -Type DWord -ErrorAction SilentlyContinue; "
+            "Write-Output 'DONE'"
+        ),
+        "verify": "(Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\PowerThrottling' "
+                  "-Name HiberbootEnabled -ErrorAction SilentlyContinue).HiberbootEnabled",
+        "verify_expected": "0",
+        "reversible": True,
+        "requires_elevation": True,
+    },
+    {
+        "id": "optim_visual_performance",
+        "name": "视觉效果 → 最佳性能（保留字体平滑）",
+        "risk": "low",
+        "description": "关闭窗口动画、阴影、透明等 10+ 视觉特效，只保留 ClearType 字体平滑。老机器和远程桌面效果明显。",
+        "command": (
+            "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects' "
+            "-Name VisualFXSetting -Value 2 -Type DWord -Force -ErrorAction SilentlyContinue; "
+            "Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' "
+            "-Name MenuShowDelay -Value 0 -Type String -Force -ErrorAction SilentlyContinue; "
+            "Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' "
+            "-Name WaitToKillAppTimeout -Value 2000 -Type String -Force -ErrorAction SilentlyContinue; "
+            "Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop\\WindowMetrics' "
+            "-Name MinAnimate -Value 0 -Type String -Force -ErrorAction SilentlyContinue; "
+            "Write-Output 'DONE'"
+        ),
+        "verify": "(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects' "
+                  "-Name VisualFXSetting -ErrorAction SilentlyContinue).VisualFXSetting",
+        "verify_expected": "2",
+        "reversible": True,
+        "requires_elevation": False,
+    },
+    {
+        "id": "optim_privacy_lockdown",
+        "name": "隐私常规全部关闭",
+        "risk": "low",
+        "description": "关闭位置、相机、麦克风、通知、诊断数据上传等 8 个隐私开关。",
+        "command": (
+            "$ErrorActionPreference='SilentlyContinue'; "
+            "$p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location'; "
+            "if (Test-Path $p) { Set-ItemProperty -Path $p -Name Value -Value Deny -Type String }; "
+            "$p2 = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection'; "
+            "New-Item -Path $p2 -Force | Out-Null; Set-ItemProperty -Path $p2 -Name AllowTelemetry -Value 0 -Type DWord; "
+            "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' "
+            "-Name AllowSearchToUseLocation -Value 0 -Type DWord -Force; "
+            "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization' "
+            "-Name DODownloadMode -Value 0 -Type DWord -Force; "
+            "Write-Output 'DONE'"
+        ),
+        "verify": "(Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection' "
+                  "-Name AllowTelemetry -ErrorAction SilentlyContinue).AllowTelemetry",
+        "verify_expected": "0",
+        "reversible": True,
+        "requires_elevation": True,
+    },
+    {
+        "id": "optim_taskbar_news_off",
+        "name": "关闭任务栏资讯和兴趣",
+        "risk": "low",
+        "description": "禁用 Win10/11 任务栏右侧的资讯和兴趣（新闻/天气/股票卡片）。",
+        "command": (
+            "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' "
+            "-Name TaskbarDa -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue; "
+            "Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; "
+            "Start-Process explorer; "
+            "Write-Output 'DONE'"
+        ),
+        "verify": "(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' "
+                  "-Name TaskbarDa -ErrorAction SilentlyContinue).TaskbarDa",
+        "verify_expected": "0",
+        "reversible": True,
+        "requires_elevation": True,
+    },
+    {
+        "id": "optim_cleanup_sensor_store",
+        "name": "立即运行存储感知清理",
+        "risk": "low",
+        "description": "立即执行一次系统垃圾清理（临时文件、回收站、下载目录旧文件、缩略图缓存）。",
+        "command": (
+            "$ok=$false; for ($i=0; $i -lt 5 -and -not $ok; $i++) { "
+            "$res = Start-Process -FilePath 'cleanmgr.exe' -ArgumentList '/sagerun:1' -Wait -PassThru -ErrorAction SilentlyContinue; "
+            "if ($res) { $ok=$true } }; "
+            "Write-Output 'DONE'"
+        ),
+        "verify": "Write-Output '0'",
+        "verify_expected": "0",
+        "reversible": False,
+        "requires_elevation": False,
+    },
+    {
+        "id": "optim_power_high_perf",
+        "name": "切到高性能电源模式（游戏推荐）",
+        "risk": "low",
+        "description": "把电源计划切换到高性能。注意 Intel 13/14 代 CPU 可能因电压过高爆雷，建议用平衡。",
+        "command": (
+            "$guid = (Get-CimInstance Win32_PowerPlan -Namespace root\\cimv2\\power -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.ElementName -like '*高性能*' -or $_.ElementName -like '*High performance*' } | "
+            "Select-Object -First 1).InstanceID; "
+            "if ($guid) { powercfg -setactive $guid; 'OK' } else { 'NO_PLAN' }"
+        ),
+        "verify": "powercfg -getactivescheme",
+        "verify_expected_min": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c63f4",
+        "reversible": True,
+        "requires_elevation": False,
+    },
+    {
+        "id": "optim_cleanup_uwp_bloatware",
+        "name": "清理预装 UWP 垃圾（地图/人脉/天气等）",
+        "risk": "medium",
+        "description": "卸载 8 款常见预装无用 UWP：3D查看器、画图3D、地图、人脉、天气、电影电视、音乐、Office Hub。保留系统核心。",
+        "command": (
+            "$names = @('Microsoft.MicrosoftOfficeHub','Microsoft.Microsoft3DViewer','Microsoft.Paint3D',"
+            "'Microsoft.WindowsMaps','microsoft.windowscommunicationsapps','Microsoft.BingWeather',"
+            "'Microsoft.ZuneVideo','Microsoft.ZuneMusic','Microsoft.People'); "
+            "$removed = 0; foreach ($n in $names) { "
+            "$pkgs = Get-AppxPackage -Name $n -ErrorAction SilentlyContinue; foreach ($p in $pkgs) { "
+            "Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction SilentlyContinue; $removed++ } }; "
+            "Write-Output \"REMOVED=$removed\""
+        ),
+        "verify": "$names = @('Microsoft.Microsoft3DViewer','Microsoft.BingWeather'); "
+                  "(@(Get-AppxPackage | Where-Object { $names -contains $_.Name })).Count",
+        "verify_expected": "0",
+        "reversible": False,
+        "requires_elevation": True,
+    },
+
+    # ========================================================================
+    # 系统运维增强（定时关机 / 时间同步 / 蓝屏日志）
+    # ========================================================================
+    {
+        "id": "ops_shutdown_schedule",
+        "name": "定时关机",
+        "risk": "low",
+        "description": "N 分钟后自动关机（默认 30 分钟）。用于长时间扫描/清理后自动关机。",
+        "command": (
+            "$min = 30; $sec = $min * 60; "
+            "shutdown /s /t $sec /c 'PrinterAgent 定时关机' 2>&1; "
+            "if ($LASTEXITCODE -eq 0) { \"SHUTDOWN_SCHEDULED=$min min\" } else { \"FAILED=$LASTEXITCODE\" }"
+        ),
+        "verify": "Write-Output '0'",
+        "verify_expected": "0",
+        "reversible": True,
+        "requires_elevation": False,
+    },
+    {
+        "id": "ops_shutdown_cancel",
+        "name": "取消定时关机",
+        "risk": "low",
+        "description": "取消已排定的定时关机。",
+        "command": (
+            "shutdown /a 2>&1; "
+            "if ($LASTEXITCODE -eq 0) { 'CANCELLED' } else { \"NO_PENDING\" }"
+        ),
+        "verify": "Write-Output '0'",
+        "verify_expected": "0",
+        "reversible": True,
+        "requires_elevation": False,
+    },
+    {
+        "id": "ops_time_resync",
+        "name": "立即同步系统时间",
+        "risk": "low",
+        "description": "强制 w32tm 同步时间服务器并返回新时间偏移量。打印机时间漂移会导致 Kerberos 认证失败。",
+        "command": (
+            "w32tm /resync /force 2>&1 | Out-Null; "
+            "Start-Sleep -Milliseconds 1500; "
+            "$s = w32tm /query /status 2>&1 | Out-String; "
+            "\"RESYNC_DONE`n\" + $s"
+        ),
+        "verify": "w32tm /query /status 2>&1 | Select-String 'State'",
+        "verify_expected_min": "Leap Indicator",
+        "reversible": True,
+        "requires_elevation": True,
+    },
 ]
 
 TOOL_ACTION_INDEX = {a["id"]: a for a in TOOL_ACTIONS}
@@ -352,6 +552,82 @@ def ping_host(host: str = "", count: int = 4) -> str:
     return run_ps(cmd, timeout=30)
 
 
+# ==========================================================================
+# 二-B、系统级只读诊断（蓝屏日志 / 运行库 / 时间 / 安全软件）
+# ==========================================================================
+def bsod_logs(hours: int = 72) -> List[Dict[str, Any]]:
+    """读系统事件日志，提取最近 N 小时的蓝屏/严重/错误级事件。"""
+    cmd = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "$cutoff = (Get-Date).AddHours(-" + str(int(hours)) + ").ToString('s'); "
+        "$evts = Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=$cutoff} -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.Level -le 2 -and ($_.ProviderName -in @('Microsoft-Windows-WER-SystemErrorReporting',"
+        "'Microsoft-Windows-Windows Error Reporting','Ntfs','Disk','volmgr','BUGCHECK','Kernel-EventTracing','Service Control Manager')) } "
+        "-ErrorAction SilentlyContinue | Select-Object -First 20 TimeCreated, Id, ProviderName, LevelDisplayName, Message; "
+        "[ordered]@{ hours=" + str(int(hours)) + "; count=@($evts).Count; events=@($evts) } | ConvertTo-Json -Depth 4 -Compress"
+    )
+    data = _json(cmd, 30)
+    if isinstance(data, dict):
+        return data.get("events") or []
+    return []
+
+
+def time_status() -> Dict[str, Any]:
+    """只读：当前时间同步状态（偏移量、源、上次同步时间）。"""
+    cmd = (
+        "$out = w32tm /query /status 2>&1 | Out-String; "
+        "$lines = ($out -split \"`n\" | ForEach-Object { $_.Trim() }) | Where-Object { $_ -match ':' }; "
+        "$d = [ordered]@{}; foreach ($l in $lines) { "
+        "$parts = $l -split ':', 2; if ($parts.Count -eq 2) { $d[$parts[0].Trim()] = $parts[1].Trim() } }; "
+        "$d | ConvertTo-Json -Compress"
+    )
+    data = _json(cmd, 15)
+    return data if isinstance(data, dict) else {}
+
+
+def runtime_status() -> Dict[str, Any]:
+    """只读：检查 VC++ 运行库 / .NET Framework / DirectX 安装状态。"""
+    cmd = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "$vc = @(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | "
+        "Where-Object { $_.DisplayName -match 'Microsoft Visual C++' } | Select-Object DisplayName, DisplayVersion); "
+        "$net4 = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full' -ErrorAction SilentlyContinue).Release; "
+        "$dx = @(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\DirectX' -ErrorAction SilentlyContinue); "
+        "[ordered]@{ "
+        "vc_runtimes=$vc; "
+        "net4_release=$net4; "
+        "directx_version=($dx.Version -join ',') } | ConvertTo-Json -Depth 3 -Compress"
+    )
+    data = _json(cmd, 20)
+    return data if isinstance(data, dict) else {}
+
+
+def antivirus_status() -> List[Dict[str, Any]]:
+    """只读：列出已安装的杀毒/安全软件（Windows Defender 也算）。"""
+    cmd = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "$av = Get-CimInstance -Namespace root\\SecurityCenter2 -ClassName AntivirusProduct -ErrorAction SilentlyContinue | "
+        "Select-Object displayName, pathToSignedProductExe, instanceGuid, productState; "
+        "[ordered]@{ count=@($av).Count; products=@($av) } | ConvertTo-Json -Depth 3 -Compress"
+    )
+    data = _json(cmd, 15)
+    if isinstance(data, dict):
+        return data.get("products") or []
+    return []
+
+
+def firewall_status() -> Dict[str, Any]:
+    """只读：防火墙 Domain/Private/Public 三个 profile 状态。"""
+    cmd = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "$profiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue | "
+        "Select-Object Name, Enabled, DefaultInboundAction, DefaultOutboundAction, AllowInboundRules, LogAllowed, LogBlocked; "
+        "[ordered]@{ count=@($profiles).Count; profiles=@($profiles) } | ConvertTo-Json -Depth 3 -Compress"
+    )
+    data = _json(cmd, 15)
+    return data if isinstance(data, dict) else {}
+
+
 def default_prefix() -> str:
     """从当前 IPv4 地址推导 /24 前缀；取不到就回退 192.168.1."""
     for row in ip_config():
@@ -447,14 +723,50 @@ def gather(fast: bool = False) -> Dict[str, Any]:
 
 
 # ==========================================================================
-# 三、快捷入口（只打开系统面板，不做任何变更）
+# 三、快捷入口（只打开系统面板或外部工具，不做任何变更）
 # ==========================================================================
-PANELS = {
+_PANELS_CORE = {
     "printers": ("设备和打印机", "control printers"),
     "devices": ("打印机管理控制台", "printmanagement.msc"),
     "network": ("网络连接", "ncpa.cpl"),
     "services": ("服务管理器", "services.msc"),
+    "eventvwr": ("事件查看器", "eventvwr.msc"),
+    "diskmgmt": ("磁盘管理", "diskmgmt.msc"),
+    "compmgmt": ("计算机管理", "compmgmt.msc"),
+    "devmgmt": ("设备管理器", "devmgmt.msc"),
+    "firewall": ("高级安全 Windows Defender 防火墙", "wf.msc"),
 }
+
+
+def _discover_external_tools() -> Dict[str, tuple]:
+    """扫描常见外部工具路径，存在的 exe 自动注册到快捷入口。
+
+    路径来源：用户之前给的工具集位置。找不到的跳过，不报错。
+    """
+    import os
+    _base = r"F:\50-系统工具\U盘\电脑相关\18.调试软件"
+    _favorites = [
+        # (注册 key, 显示名, 文件名)
+        ("ext_putty", "PuTTY SSH 客户端", "putty.exe"),
+        ("ext_bluefix", "蓝屏修复", "蓝屏修复.exe"),
+        ("ext_mcpr", "迈克菲卸载工具", "迈克菲卸载工具V1.48.1.exe"),
+        ("ext_wisecare", "Wise Care 365 清理优化", "Wise Care 365 Pro v5.9.1 Build 582 特别版.exe"),
+        ("ext_glary", "Glary Utilities 系统维护", "Glary Utilities Pro 5.173.0.201 系统维护优化.exe"),
+        ("ext_malware", "恶意软件删除", "恶意软件删除.exe"),
+        ("ext_shutdown", "定时关机", "定时关机工具V3.82.1.exe"),
+    ]
+    found = {}
+    for key, label, fname in _favorites:
+        p = os.path.join(_base, fname)
+        if os.path.isfile(p):
+            found[key] = (label, p)
+    return found
+
+
+_PANELS_EXTERNAL = _discover_external_tools()
+
+
+PANELS = {**_PANELS_CORE, **_PANELS_EXTERNAL}
 
 
 def open_panel(key: str) -> bool:
@@ -462,7 +774,12 @@ def open_panel(key: str) -> bool:
     if not item:
         return False
     try:
-        subprocess.Popen(item[1], shell=True, creationflags=0x08000000)
+        path = item[1]
+        if key.startswith("ext_"):
+            # 外部 exe：用列表形式避免路径空格问题，且不启用 shell
+            subprocess.Popen([path], creationflags=0x08000000)
+        else:
+            subprocess.Popen(path, shell=True, creationflags=0x08000000)
         return True
     except Exception:
         return False

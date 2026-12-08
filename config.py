@@ -18,6 +18,8 @@ DEFAULT_CONFIG = {
     },
     "ui": {"theme": "dark", "auto_start_diagnosis": False},
     "role": "unknown",
+    # U 盘软件仓库：只建索引、不复制文件
+    "software_repo": {"root": r"F:\05-软件工具\收藏软件库"},
 }
 
 
@@ -36,7 +38,8 @@ def load_config():
         save_config(cfg)
         return cfg
     try:
-        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+        # utf-8-sig：兼容被 PowerShell / 记事本写入 BOM 的 config.json
+        with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
         merged = _deep_copy(DEFAULT_CONFIG)
         for k, v in cfg.items():

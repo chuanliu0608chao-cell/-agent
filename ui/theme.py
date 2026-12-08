@@ -300,7 +300,41 @@ def mono_font(size: int = 9, weight: str = "normal"):
 # ---- 两套调色板 ----
 # 键集合被 widgets.py / pages 全量引用，新增键只能加不能删。
 PALETTES: Dict[str, Dict[str, str]] = {
-    # 深蓝灰（默认）
+    # 曜石黑（默认）：中性近黑分层 + 靛紫强调色，接近 Linear / Raycast 一类工具型产品
+    "obsidian": {
+        # 骨架
+        "app": "#08080A",
+        "sidebar": "#0B0B0E",
+        "surface": "#0F0F12",
+        "surface_alt": "#15151A",
+        # 卡片与描边
+        "card": "#121216",
+        "card_hover": "#191920",
+        "border": "#232329",
+        "border_strong": "#33333C",
+        "divider": "#1C1C22",
+        "input": "#0D0D10",
+        # 主操作
+        "primary": "#7C7CFF",
+        "primary_hover": "#8E8EFF",
+        "primary_press": "#6767E8",
+        "primary_soft": "#1B1B33",
+        "on_primary": "#FFFFFF",
+        # 状态语义
+        "pass": "#5BD68A",
+        "pass_soft": "#11251A",
+        "warn": "#E8B45A",
+        "warn_soft": "#2A2112",
+        "fail": "#F07171",
+        "fail_soft": "#2A1517",
+        "unknown": "#71717A",
+        "unknown_soft": "#1A1A1F",
+        # 三级文字
+        "text": "#EDEDF2",
+        "text_secondary": "#A0A0AC",
+        "text_muted": "#6E6E7A",
+    },
+    # 深蓝灰（旧默认，保留兼容）
     "midnight": {
         # 骨架
         "app": "#0B1220",
@@ -365,7 +399,7 @@ PALETTES: Dict[str, Dict[str, str]] = {
     },
 }
 
-DEFAULT_THEME = "midnight"
+DEFAULT_THEME = "obsidian"
 THEME_NAMES = tuple(PALETTES.keys())
 
 

@@ -20,30 +20,41 @@ if str(ROOT_DIR) not in sys.path:
 from ui import adapters as api
 from ui.nav import NavItem
 from ui.theme import (
-    DEFAULT_THEME, SP, STATUS_COLORS, get_palette, mono_font, ui_font,
+    DEFAULT_THEME, SP, STATUS_COLORS, THEME_NAMES, get_palette, mono_font, ui_font,
 )
 from ui.widgets import Button
+from ui.components import draw_icon, round_rect
 
 APP_TITLE = "打印机排障 Agent"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.5.0"
 
 # (页面键, 导航图标, 导航文案)  —— 顺序即侧栏顺序
 NAV_SPEC = [
+    ("agent", "spark", "智能体"),
     ("dashboard", "dashboard", "工作台"),
     ("diagnosis", "pulse", "智能诊断"),
     ("evidence", "layers", "诊断证据"),
     ("repair", "repair", "智能修复"),
-    ("toolbox", "printer", "实用工具箱"),
+    ("toolbox", "printer", "工具箱"),
     ("snapshots", "history", "快照管理"),
     ("knowledge", "book", "错误码知识库"),
     ("decision", "tree", "故障决策树"),
     ("unc", "share", "共享打印机映射"),
-    ("ai", "spark", "AI 分析"),
     ("settings", "gear", "系统设置"),
 ]
 
+# 侧栏分组：减少一次性扫 11 项的压力
+NAV_GROUPS = [
+    ("工作区", ("agent", "dashboard", "diagnosis", "evidence")),
+    ("工具与修复", ("repair", "toolbox", "snapshots")),
+    ("知识与映射", ("knowledge", "decision", "unc")),
+    ("系统", ("settings",)),
+]
+NAV_LOOKUP = {key: (icon, label) for key, icon, label in NAV_SPEC}
+
 # 懒加载：页面类在首次切换时才导入，缩短冷启动
 PAGE_CLASSES = {
+    "agent": ("ui.pages.agent", "AgentPage"),
     "dashboard": ("ui.pages.dashboard", "DashboardPage"),
     "diagnosis": ("ui.pages.diagnosis", "DiagnosisPage"),
     "evidence": ("ui.pages.evidence", "EvidencePage"),
@@ -53,7 +64,6 @@ PAGE_CLASSES = {
     "knowledge": ("ui.pages.knowledge", "KnowledgePage"),
     "decision": ("ui.pages.decision", "DecisionPage"),
     "unc": ("ui.pages.unc", "UncPage"),
-    "ai": ("ui.pages.ai_analysis", "AiPage"),
     "settings": ("ui.pages.settings", "SettingsPage"),
 }
 
@@ -80,7 +90,7 @@ class MainWindow:
 
         ui_cfg = self.cfg.get("ui") if isinstance(self.cfg.get("ui"), dict) else {}
         self.theme_name = str(ui_cfg.get("theme") or DEFAULT_THEME)
-        if self.theme_name not in ("midnight", "graphite"):
+        if self.theme_name not in THEME_NAMES:
             self.theme_name = DEFAULT_THEME
         self.palette = get_palette(self.theme_name)
 
@@ -115,45 +125,50 @@ class MainWindow:
     # -- 侧栏
     def _build_sidebar(self):
         c = self.palette
-        side = tk.Frame(self.root, bg=c["sidebar"], width=236)
+        side = tk.Frame(self.root, bg=c["sidebar"], width=224)
         side.grid(row=0, column=0, sticky="ns")
         side.grid_propagate(False)
         side.pack_propagate(False)
 
-        # 品牌区
-        brand = tk.Frame(side, bg=c["sidebar"], height=76)
+        # 品牌区：圆角图标底座 + 两行文字
+        brand = tk.Frame(side, bg=c["sidebar"], height=92)
         brand.pack(fill="x", pady=(SP["lg"], 0))
         brand.pack_propagate(False)
-        logo = tk.Canvas(brand, width=34, height=34, bg=c["sidebar"], highlightthickness=0)
-        logo.pack(side="left", padx=(SP["lg"], SP["sm"]), pady=(6, 0))
-        from ui.components import draw_icon
-        draw_icon(logo, "printer", 17, 17, 22, c["primary"], 1.6)
+        logo = tk.Canvas(brand, width=38, height=38, bg=c["sidebar"], highlightthickness=0)
+        logo.pack(side="left", padx=(SP["lg"], SP["sm"]), pady=(4, 0))
+        round_rect(logo, 1, 1, 37, 37, 10, fill=c["primary_soft"], outline=c["border"])
+        draw_icon(logo, "printer", 19, 19, 20, c["primary"], 1.6)
         box = tk.Frame(brand, bg=c["sidebar"])
-        box.pack(side="left", anchor="n", pady=(6, 0))
+        box.pack(side="left", anchor="n", pady=(4, 0))
         tk.Label(box, text=APP_TITLE, bg=c["sidebar"], fg=c["text"],
-                 font=ui_font(11, "bold"), anchor="w").pack(fill="x")
-        tk.Label(box, text="v{} · 只读诊断 + 分级修复".format(APP_VERSION), bg=c["sidebar"],
-                 fg=c["text_muted"], font=ui_font(8), anchor="w").pack(fill="x")
+                 font=ui_font(10, "bold"), anchor="w").pack(fill="x")
+        tk.Label(box, text="v{} · 桌面运维".format(APP_VERSION), bg=c["sidebar"],
+                 fg=c["text_muted"], font=ui_font(8), anchor="w").pack(fill="x", pady=(1, 0))
 
-        tk.Frame(side, bg=c["border"], height=1).pack(fill="x", padx=SP["lg"], pady=(SP["sm"], SP["sm"]))
+        tk.Frame(side, bg=c["divider"], height=1).pack(fill="x", padx=SP["lg"], pady=(SP["md"], SP["md"]))
 
-        # 导航项
+        # 分组导航：工作区 / 工具与修复 / 知识与映射 / 系统
         nav = tk.Frame(side, bg=c["sidebar"])
         nav.pack(fill="x", padx=SP["md"])
-        for key, icon, label in NAV_SPEC:
-            item = NavItem(nav, key, label, icon, self.navigate, c,
-                           width=212, height=38)
-            item.pack(fill="x", pady=1)
-            self._nav_items[key] = item
+        for group_label, keys in NAV_GROUPS:
+            tk.Label(nav, text=group_label, bg=c["sidebar"], fg=c["text_muted"],
+                     font=ui_font(8, "bold"), anchor="w").pack(
+                fill="x", padx=10, pady=(6, 2))
+            for key in keys:
+                icon, label = NAV_LOOKUP[key]
+                item = NavItem(nav, key, label, icon, self.navigate, c,
+                               width=200, height=34)
+                item.pack(fill="x", pady=1)
+                self._nav_items[key] = item
 
-        # 底部：版本 / 权限
+        # 底部：权限 / 版本
         foot = tk.Frame(side, bg=c["sidebar"])
         foot.pack(side="bottom", fill="x", padx=SP["lg"], pady=SP["lg"])
-        tk.Frame(foot, bg=c["border"], height=1).pack(fill="x", pady=(0, SP["sm"]))
+        tk.Frame(foot, bg=c["divider"], height=1).pack(fill="x", pady=(0, SP["sm"]))
         self.foot_priv = tk.Label(foot, text="", bg=c["sidebar"], fg=c["text_muted"],
                                   font=ui_font(8), anchor="w")
         self.foot_priv.pack(fill="x")
-        tk.Label(foot, text="UI 主题：{}".format(self.theme_name), bg=c["sidebar"],
+        tk.Label(foot, text="v{} · 白名单动作".format(APP_VERSION), bg=c["sidebar"],
                  fg=c["text_muted"], font=ui_font(8), anchor="w").pack(fill="x", pady=(2, 0))
         self._refresh_footer()
 
@@ -166,15 +181,16 @@ class MainWindow:
         right.columnconfigure(0, weight=1)
 
         # 顶栏
-        top = tk.Frame(right, bg=c["surface"], height=52)
+        top = tk.Frame(right, bg=c["surface"], height=56)
         top.grid(row=0, column=0, sticky="ew")
         top.grid_propagate(False)
 
         left = tk.Frame(top, bg=c["surface"])
-        left.pack(side="left", fill="both", expand=True, padx=(SP["lg"], 0))
-        for key, label in (("host", "本机"), ("priv", "权限"), ("role", "角色"),
-                           ("target", "目标"), ("last", "最近诊断"), ("ai", "AI 引擎")):
-            self._topbar_item(left, key, label)
+        left.pack(side="left", fill="both", expand=True, padx=(SP["xl"], 0))
+        items = (("host", "本机"), ("priv", "权限"), ("role", "角色"),
+                 ("target", "目标"), ("last", "最近诊断"), ("ai", "AI 引擎"))
+        for idx, (key, label) in enumerate(items):
+            self._topbar_item(left, key, label, last=(idx == len(items) - 1))
 
         actions = tk.Frame(top, bg=c["surface"])
         actions.pack(side="right", padx=(0, SP["lg"]))
@@ -190,16 +206,19 @@ class MainWindow:
         self.container.rowconfigure(0, weight=1)
         self.container.columnconfigure(0, weight=1)
 
-    def _topbar_item(self, parent, key, label):
+    def _topbar_item(self, parent, key, label, last=False):
         c = self.palette
         box = tk.Frame(parent, bg=c["surface"])
-        box.pack(side="left", padx=(0, SP["lg"]), pady=(SP["sm"], 0))
+        box.pack(side="left", padx=(0, SP["md"]), pady=(SP["sm"], 0))
         tk.Label(box, text=label, bg=c["surface"], fg=c["text_muted"],
                  font=ui_font(8), anchor="w").pack(fill="x")
         value = tk.Label(box, text="—", bg=c["surface"], fg=c["text"],
                          font=ui_font(9, "bold"), anchor="w")
-        value.pack(fill="x")
+        value.pack(fill="x", pady=(1, 0))
         self._topbar_values[key] = value
+        if not last:
+            tk.Frame(parent, bg=c["divider"], width=1).pack(
+                side="left", fill="y", pady=(SP["lg"], SP["sm"]))
 
     # ------------------------------------------------------------------ 顶栏刷新
     def _refresh_topbar(self):
@@ -247,7 +266,9 @@ class MainWindow:
         except Exception:
             elevated = False
         if hasattr(self, "foot_priv"):
-            self.foot_priv.configure(text="当前权限：{}".format("管理员" if elevated else "普通权限"))
+            self.foot_priv.configure(
+                text="当前权限：{}".format("管理员" if elevated else "普通权限"),
+                fg=self.palette["pass"] if elevated else self.palette["warn"])
 
     # ------------------------------------------------------------------ 路由
     def navigate(self, key: str):

@@ -86,7 +86,7 @@ class ScrollFrame(tk.Frame):
         self._bg = bg
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
         self.vsb = ThinScrollbar(self, command=self.canvas.yview, bg=bg,
-                                 thumb=thumb or "#2B3A54", thumb_active=thumb_active or "#43587A")
+                                 thumb=thumb or "#2A2A31", thumb_active=thumb_active or "#4A4A55")
         self.body = tk.Frame(self.canvas, bg=bg)
 
         self._cwin = self.canvas.create_window((0, 0), window=self.body, anchor="nw")
@@ -201,8 +201,12 @@ class Button(tk.Canvas):
             outline = self.c.get("fail", "#EF4444")
         if self.variant == "success" and self._enabled:
             outline = self.c.get("pass", "#22C55E")
-        round_rect(self, pad, pad, self._cw - pad, h - pad, 7,
+        round_rect(self, pad, pad, self._cw - pad, h - pad, 8,
                    fill=fill, outline=outline, width=1 if outline else 0)
+        # 主按钮顶部 1px 高光：Tk 没有渐变，用一条亮线制造轻微玻璃质感
+        if self.variant == "primary" and self._enabled and h > 8:
+            self.create_line(12, 1.5, self._cw - 12, 1.5,
+                             fill=self.c.get("primary_hover", fill))
         cx = self._cw / 2
         if self.icon:
             icon_size = 14

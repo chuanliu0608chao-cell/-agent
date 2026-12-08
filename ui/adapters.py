@@ -545,3 +545,94 @@ def execute_tool(action_id: str, on_done, on_error, widget):
 def execute_payload_tool(tool_id: str, params: Dict, on_done, on_error, widget):
     """参数化动作（IP 配置）：命令在内核消毒后生成，经 Helper 提权执行。"""
     run_async(widget, lambda: _tb().run_elevated_tool(tool_id, params), on_done, on_error)
+
+
+# ------------------------------------------------------------------ 工具架(v3.3)
+# 图吧工具箱式分类目录：内置能力 + 用户放置的工具 + 外部工具源索引。
+def _ts():
+    import core.toolshelf as toolshelf
+    return toolshelf
+
+
+def toolshelf_categories() -> List[Dict]:
+    return _ts().categories()
+
+
+def toolshelf_root() -> str:
+    return _ts().ensure_shelf()
+
+
+def toolshelf_launch(path: str) -> bool:
+    return _ts().launch(path)
+
+
+def toolshelf_open(path: str) -> bool:
+    return _ts().open_path(path)
+
+
+def toolshelf_import(paths: List[str], category: str) -> List[str]:
+    return _ts().import_files(paths, category)
+
+
+def toolshelf_readonly(key: str):
+    return _ts().run_readonly(key)
+
+
+def toolshelf_plan() -> List[str]:
+    return list(_ts().OPTIM_PLAN)
+
+
+# ------------------------------------------------------------------ 软件仓库(v3.4)
+def _sr():
+    import core.software_repo as software_repo
+    return software_repo
+
+
+def software_repo_root() -> str:
+    return _sr().repo_root()
+
+
+def software_repo_scan(force: bool = False) -> Dict:
+    return _sr().scan(force=force)
+
+
+def software_repo_search(query: str, limit: int = 40) -> List[Dict]:
+    return _sr().search(query, limit=limit)
+
+
+def software_repo_resolve(query: str):
+    return _sr().resolve(query)
+
+
+def software_repo_launch(path: str, silent: bool = False) -> Dict:
+    return _sr().launch(path, silent=silent)
+
+
+def software_repo_set_root(path: str) -> None:
+    _sr().set_repo_root(path)
+
+
+# ------------------------------------------------------------------ 厂商清理(v3.4)
+def _cl():
+    import core.cleanup as cleanup
+    return cleanup
+
+
+def cleanup_profiles() -> List[Dict]:
+    return _cl().list_profiles()
+
+
+def cleanup_scan(vendor: str) -> Dict:
+    return _cl().scan(vendor)
+
+
+def cleanup_scan_text(vendor: str) -> str:
+    return _cl().scan_text(vendor)
+
+
+def cleanup_official_tool(vendor: str) -> str:
+    return _cl().official_tool_for(vendor)
+
+
+def cleanup_run(vendor: str) -> Dict:
+    return _cl().clean(vendor)

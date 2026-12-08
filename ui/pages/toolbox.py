@@ -1,20 +1,30 @@
 # -*- coding: utf-8 -*-
-"""实用工具箱（v3.1）。
+"""工具箱（v3.3）—— 图吧工具箱式分类工具架。
 
-定位：把第三方「打印机共享维护工具.exe」里那些零散小工具（打印任务清除、
-清空打印机、卸载驱动、Spooler 控制、IP 修改器、局域网查看、Ping、系统面板入口）
-按本项目同一套安全模型重建——命令只在内核里拼，变更类动作一律 Helper 提权 + 回读验证。
+布局：
+    左：分类栏（概览 / 打印工具 / 网络工具 / 系统优化 / 系统维护 / 硬件检测 / ...）
+    右：搜索 + 工具卡片网格；系统优化分类顶部保留「一键计划」。
 
-本页只做三件事：展示真实采集结果、收集必要参数、把动作交给白名单通道。
+来源分三类：
+- 内置：core.actions / core.toolbox 的白名单动作、系统面板、只读诊断；
+- 工具架：%LOCALAPPDATA%\\PrinterAgent\\toolshelf\\<分类>\\ 下用户放的工具；
+- 外部源：配置里登记的目录（默认索引 U 盘调试软件目录 + 图吧工具箱）。
+
+安全模型不变：变更类动作一律 Helper 提权 + 回读验证；外部工具只启动不传参。
 """
+import json
+import os
+import queue
+import threading
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox, simpledialog
 from typing import Any, Dict, List, Optional
 
 import ui.adapters as api
 from ui.theme import mono_font, ui_font, SP
 from ui.pages.base import Page
-from ui.widgets import Button, divider
+from ui.widgets import Button, Chip, ScrollFrame, divider
+from ui.components import draw_icon
 
 RISK_META = {
     "low": ("pass", "低风险"),
@@ -22,11 +32,20 @@ RISK_META = {
     "high": ("fail", "高风险"),
 }
 
+KIND_META = {
+    "readonly": ("primary", "只读诊断"),
+    "panel": ("unknown", "系统面板"),
+    "exe": ("pass", "本机工具"),
+    "folder": ("unknown", "打开目录"),
+    "archive": ("warn", "压缩包"),
+    "dialog": ("primary", "交互工具"),
+}
+
 
 class ToolboxPage(Page):
     key = "toolbox"
-    title = "实用工具箱"
-    subtitle = "Spooler 控制 / 队列清理 / 打印机与驱动 / 局域网与 IP —— 全部走白名单与提权 Helper"
+    title = "工具箱"
+    subtitle = "分类工具架 · 内置白名单动作 + 本机工具 + 系统优化一键计划"
 
     def __init__(self, parent, app):
         super().__init__(parent, app)
@@ -34,366 +53,986 @@ class ToolboxPage(Page):
         self.logs: List[str] = []
         self._busy = False
         self._loading = False
+        self._plan_running = False
 
-        self.prefix_var = tk.StringVar(value="192.168.1.")
-        self.ping_var = tk.StringVar(value="")
-        self.ping_out = ""
-        self.scan_out: List[str] = []
-        self.scan_hint = ""
+        self._cat_key = "overview"
+        self._cats: List[Dict[str, Any]] = []
+        self._root: Optional[tk.Frame] = None
+        self._loading_frame: Optional[tk.Frame] = None
+        self._content: Optional[tk.Frame] = None
+        self._log_box: Optional[tk.Frame] = None
+        self._scroll_hidden = False
+        self._search_var = tk.StringVar(value="")
+        self._repo_cat = ""
+        self._repo_data: Optional[Dict[str, Any]] = None
+        # 搜索回调只注册一次；_render 会重建输入框，重复注册会叠加回调
+        self._search_var.trace_add("write", self._on_search_changed)
 
-        self.adapter_var = tk.StringVar(value="")
-        self.ip_var = tk.StringVar(value="")
-        self.mask_var = tk.StringVar(value="255.255.255.0")
-        self.gw_var = tk.StringVar(value="")
-        self.dns_var = tk.StringVar(value="")
+        self.add_header_button("刷新", self.reload, "ghost")
+        self.add_header_button("导入工具", self._import_tools, "secondary")
+        self.add_header_button("设置仓库", self._choose_repo_root, "ghost")
+        self.add_header_button("打开工具目录", self._open_shelf_dir, "primary")
+        self._hide_page_scroll()
 
-        self.log_box: Optional[tk.Frame] = None
-        self.add_header_button("刷新", self.reload, "primary")
+    def _hide_page_scroll(self):
+        """工具架/会话页使用自己的滚动区，隐藏页面级滚动条。"""
+        if not self._scroll_hidden:
+            try:
+                self.scroll.pack_forget()
+            except Exception:
+                pass
+            self._scroll_hidden = True
 
-    # ---------------------------------------------------------------- 刷新
+    # ---------------------------------------------------------------- 生命周期
     def on_show(self):
-        self.reload()
+        # 只有首次进入才扫描；切回时保留工具架现场，要用顶栏「刷新」才重扫
+        super().on_show()
 
     def refresh(self):
         self.reload()
+
+    def on_data_changed(self):
+        """诊断结果变化不影响工具架，避免重扫打断当前浏览。"""
+        pass
 
     def reload(self):
         if self._loading:
             return
         self._loading = True
-        self.clear_body()
+        self._hide_page_scroll()
         c = self.c
-        tk.Label(self.body, text="正在采集本机打印状态…", bg=c["app"],
-                 fg=c["text_muted"], font=ui_font(9)).pack(anchor="w", pady=SP["lg"])
+        if self._root is not None:
+            try:
+                self._root.destroy()
+            except Exception:
+                pass
+            self._root = None
+        if getattr(self, "_loading_frame", None) is not None:
+            try:
+                self._loading_frame.destroy()
+            except Exception:
+                pass
+        self.clear_body()
+        self._loading_frame = tk.Frame(self, bg=c["app"])
+        self._loading_frame.pack(fill="both", expand=True, padx=SP["xl"], pady=SP["lg"])
+        tk.Label(self._loading_frame, text="正在扫描工具架与本机状态…", bg=c["app"],
+                 fg=c["text_muted"], font=ui_font(9)).pack(anchor="w")
         api.load_toolbox(self._on_fast_loaded, self._on_error, self, fast=True)
 
+    def _on_fast_loaded(self, data):
+        self._loading = False
+        self.data.update(data or {})
+        self._render()
+        self._loading = True
+        api.load_toolbox(self._on_loaded, self._on_fast_error, self)
+
+    def _on_loaded(self, data):
+        self._loading = False
+        self.data.update(data or {})
+        self._render()
+
     def _on_fast_error(self, exc):
-        """第二阶段失败不回滚已渲染内容，只在日志区提示。"""
         self._loading = False
         self.logs.append("补充采集失败：{}".format(exc))
 
     def _on_error(self, exc):
         self._loading = False
         c = self.c
+        if getattr(self, "_loading_frame", None) is not None:
+            try:
+                self._loading_frame.destroy()
+            except Exception:
+                pass
         self.clear_body()
         tk.Label(self.body, text="采集失败：{}".format(exc), bg=c["app"],
                  fg=c["fail"], font=ui_font(9), justify="left",
                  wraplength=900).pack(anchor="w", pady=SP["lg"])
 
-    def _on_loaded(self, data):
-        self._loading = False
-        self.data = data or {}
-        if not self.prefix_var.get() or self.prefix_var.get() == "192.168.1.":
-            self.prefix_var.set(self.data.get("prefix") or "192.168.1.")
-        self._render()
-
-    def _on_fast_loaded(self, data):
-        """第一阶段：Spooler + 打印机先出，驱动/网络随后补。"""
-        self._loading = False
-        merged = dict(self.data or {})
-        merged.update(data or {})
-        self.data = merged
-        self._render(fast=True)
-        self._loading = True
-        api.load_toolbox(self._on_loaded, self._on_fast_error, self)
-
-    # ---------------------------------------------------------------- 结构
-    def _card(self, title: str, sub: str = "") -> tk.Frame:
+    # ---------------------------------------------------------------- 主布局
+    def _render(self):
+        self.clear_body()
         c = self.c
-        head = tk.Frame(self.body, bg=c["app"])
-        head.pack(fill="x", pady=(0, SP["sm"]))
-        tk.Label(head, text=title, bg=c["app"], fg=c["text"],
+        self._hide_page_scroll()
+        if getattr(self, "_loading_frame", None) is not None:
+            try:
+                self._loading_frame.destroy()
+            except Exception:
+                pass
+            self._loading_frame = None
+        if self._root is not None:
+            try:
+                self._root.destroy()
+            except Exception:
+                pass
+
+        self._cats = api.toolshelf_categories()
+
+        outer = tk.Frame(self, bg=c["app"])
+        outer.pack(fill="both", expand=True, padx=SP["xl"], pady=(0, SP["lg"]))
+        outer.columnconfigure(1, weight=1)
+        outer.rowconfigure(0, weight=1)
+        self._root = outer
+
+        # 左：分类栏（固定，不随右侧滚动）
+        rail = tk.Frame(outer, bg=c["sidebar"], width=188)
+        rail.grid(row=0, column=0, sticky="nsw")
+        rail.grid_propagate(False)
+        tk.Label(rail, text="分类", bg=c["sidebar"], fg=c["text_muted"],
+                 font=ui_font(8, "bold"), anchor="w").pack(fill="x", padx=14, pady=(6, 6))
+        for cat in self._cats:
+            self._rail_button(rail, cat).pack(fill="x", padx=8, pady=1)
+        tk.Frame(rail, bg=c["border"], height=1).pack(fill="x", padx=12, pady=(8, 6))
+        tk.Label(rail, text="把 exe 放进工具目录\n或点右上「导入工具」",
+                 bg=c["sidebar"], fg=c["text_muted"], font=ui_font(8),
+                 justify="left", anchor="w").pack(fill="x", padx=14, pady=(0, 8))
+
+        # 右：搜索 + 独立滚动内容
+        right = tk.Frame(outer, bg=c["app"])
+        right.grid(row=0, column=1, sticky="nsew", padx=(SP["lg"], 0))
+
+        top = tk.Frame(right, bg=c["app"])
+        top.pack(fill="x")
+        tk.Label(top, text="搜索", bg=c["app"], fg=c["text_muted"],
+                 font=ui_font(9)).pack(side="left")
+        entry = tk.Entry(top, textvariable=self._search_var, bg=c["input"], fg=c["text"],
+                         insertbackground=c["text"], relief="flat", font=ui_font(9),
+                         highlightthickness=1, highlightbackground=c["border"],
+                         highlightcolor=c["primary"])
+        entry.pack(side="left", fill="x", expand=True, padx=(8, SP["md"]), ipady=4)
+        tk.Label(top, text="搜索工具名 / 分类", bg=c["app"], fg=c["text_muted"],
+                 font=ui_font(8)).pack(side="left")
+
+        scroller = ScrollFrame(right, bg=c["app"])
+        scroller.pack(fill="both", expand=True, pady=(SP["md"], 0))
+        self._content = scroller.body
+        self._render_content()
+
+    def _on_search_changed(self, *_args):
+        if self._content is not None:
+            self._render_content()
+
+    def _rail_button(self, parent, cat: Dict[str, Any]):
+        c = self.c
+        selected = (cat["key"] == self._cat_key)
+        bg = c["primary_soft"] if selected else c["sidebar"]
+        fg = c["primary"] if selected else c["text_secondary"]
+
+        frame = tk.Frame(parent, bg=bg, cursor="hand2")
+        icon = tk.Canvas(frame, width=20, height=20, bg=bg, highlightthickness=0)
+        icon.pack(side="left", padx=(8, 6), pady=6)
+        draw_icon(icon, cat.get("icon") or "file", 10, 10, 15, fg, 1.4)
+
+        count = len(cat.get("items") or [])
+        label_text = cat["name"]
+        if cat.get("kind") == "tools" and count:
+            label_text = "{}  {}".format(cat["name"], count)
+        label = tk.Label(frame, text=label_text, bg=bg, fg=fg,
+                         font=ui_font(9, "bold" if selected else "normal"),
+                         anchor="w")
+        label.pack(side="left", fill="x", expand=True, pady=6)
+
+        def _click(_e=None, key=cat["key"]):
+            self._cat_key = key
+            self._render()
+
+        for w in (frame, icon, label):
+            w.bind("<Button-1>", _click)
+        return frame
+
+    # ---------------------------------------------------------------- 内容区
+    def _render_content(self):
+        if self._content is None:
+            return
+        for w in self._content.winfo_children():
+            w.destroy()
+        self._log_box = None
+
+        q = self._search_var.get().strip().lower()
+        if q:
+            items = []
+            for cat in self._cats:
+                for it in cat.get("items") or []:
+                    blob = "{} {} {}".format(it.get("name", ""), it.get("desc", ""), cat["name"]).lower()
+                    if q in blob:
+                        items.append(it)
+            # 软件仓库也参与搜索
+            try:
+                for it in api.software_repo_search(q, limit=60):
+                    items.append(self._repo_card_item(it))
+            except Exception:
+                pass
+            self._section_title(self._content, "搜索结果",
+                                "共 {} 项 · 关键词「{}」".format(len(items), q))
+            if items:
+                self._tool_grid(self._content, items)
+            else:
+                self._empty(self._content, "没有匹配的工具", "换个关键词，或点「导入工具」添加。")
+            return
+
+        if self._cat_key == "overview":
+            self._render_overview(self._content)
+            return
+
+        cat = next((x for x in self._cats if x["key"] == self._cat_key), None)
+        if cat is None:
+            self._empty(self._content, "分类不存在", "点左侧分类切换。")
+            return
+        if cat.get("kind") == "repo":
+            self._render_repo(self._content)
+            return
+        self._section_title(self._content, cat["name"], cat.get("desc") or "")
+        if cat["items"]:
+            self._tool_grid(self._content, cat["items"])
+        else:
+            self._empty(self._content, "这个分类还是空的",
+                        "把 exe 放进 %LOCALAPPDATA%\\PrinterAgent\\toolshelf\\{}，"
+                        "或点右上「导入工具」。".format(cat["name"]))
+        self._render_log(self._content)
+
+    def _section_title(self, parent, title, sub=""):
+        c = self.c
+        row = tk.Frame(parent, bg=c["app"])
+        row.pack(fill="x", pady=(0, SP["md"]))
+        tk.Label(row, text=title, bg=c["app"], fg=c["text"],
                  font=ui_font(12, "bold")).pack(side="left")
         if sub:
-            tk.Label(head, text=sub, bg=c["app"], fg=c["text_muted"],
-                     font=ui_font(8)).pack(side="left", padx=(10, 0))
+            tk.Label(row, text=sub, bg=c["app"], fg=c["text_muted"],
+                     font=ui_font(8)).pack(side="left", padx=(8, 0))
 
-        card = tk.Frame(self.body, bg=c["card"],
-                        highlightbackground=c["border"], highlightthickness=1)
-        card.pack(fill="x", pady=(0, SP["xl"]))
-        inner = tk.Frame(card, bg=c["card"])
-        inner.pack(fill="x", padx=SP["lg"], pady=SP["md"])
-        return inner
-
-    def _table(self, parent, headers: List[str], rows: List[List[Any]], empty_text: str = "（无数据）"):
+    def _empty(self, parent, title, desc):
         c = self.c
-        if not rows:
-            tk.Label(parent, text=empty_text, bg=c["card"], fg=c["text_muted"],
-                     font=ui_font(9)).pack(anchor="w")
-            return
-        head = tk.Frame(parent, bg=c["card"])
-        head.pack(fill="x", pady=(0, 2))
-        for h in headers:
-            tk.Label(head, text=h, bg=c["card"], fg=c["text_muted"],
-                     font=ui_font(8, "bold"), anchor="w").pack(side="left", padx=(0, 18))
-        for row in rows:
-            line = tk.Frame(parent, bg=c["card"])
-            line.pack(fill="x", pady=1)
-            for i, cell in enumerate(row):
-                tk.Label(line, text=str(cell), bg=c["card"],
-                         fg=c["text"] if i == 0 else c["text_secondary"],
-                         font=ui_font(9) if i == 0 else mono_font(8),
-                         anchor="w").pack(side="left", padx=(0, 18))
+        box = tk.Frame(parent, bg=c["card"], highlightbackground=c["border"],
+                       highlightthickness=1)
+        box.pack(fill="x", pady=SP["md"])
+        tk.Label(box, text=title, bg=c["card"], fg=c["text"],
+                 font=ui_font(10, "bold")).pack(anchor="w", padx=SP["lg"], pady=(SP["lg"], 2))
+        tk.Label(box, text=desc, bg=c["card"], fg=c["text_muted"], font=ui_font(9),
+                 justify="left", wraplength=760).pack(anchor="w", padx=SP["lg"], pady=(0, SP["lg"]))
 
-    def _render(self, fast: bool = False):
-        self.clear_body()
-        self._render_spooler()
-        self._render_printers()
-        if fast:
-            c = self.c
-            tk.Label(self.body, text="驱动 / 网卡 / IP 配置正在补充采集…", bg=c["app"],
-                     fg=c["text_muted"], font=ui_font(9)).pack(anchor="w", pady=(0, SP["lg"]))
-            return
-        self._render_drivers()
-        self._render_network()
-        self._render_ip_form()
-        self._render_panels()
-        self._render_log()
-
-    # ---------------------------------------------------------------- Spooler
-    def _render_spooler(self):
+    # ---------------------------------------------------------------- 概览
+    def _render_overview(self, parent):
         c = self.c
         sp = self.data.get("spooler") or {}
-        inner = self._card("Print Spooler 服务", "第三方工具里的「重启 Spooler」按钮，这里做成可验证的动作")
-
-        status = str(sp.get("status") or "未知")
-        color = c["pass"] if status.lower() == "running" else c["fail"]
-        row = tk.Frame(inner, bg=c["card"])
-        row.pack(fill="x")
-        tk.Label(row, text=status, bg=c["card"], fg=color,
-                 font=ui_font(11, "bold")).pack(side="left")
-        tk.Label(row, text="启动类型 {}".format(sp.get("start") or "-"), bg=c["card"],
-                 fg=c["text_secondary"], font=ui_font(9)).pack(side="left", padx=(12, 0))
-        tk.Label(row, text="PID {}".format(sp.get("pid", "-")), bg=c["card"],
-                 fg=c["text_muted"], font=mono_font(9)).pack(side="left", padx=(12, 0))
-        files = sp.get("spool_files", 0)
-        tk.Label(row, text="后台残留文件 {} 个".format(files), bg=c["card"],
-                 fg=c["fail"] if files else c["text_muted"],
-                 font=ui_font(9)).pack(side="left", padx=(12, 0))
-
-        acts = tk.Frame(inner, bg=c["card"])
-        acts.pack(fill="x", pady=(SP["sm"], 0))
-        for text, aid, variant, width in (
-            ("启动服务", "spooler_start", "secondary", 96),
-            ("停止服务", "spooler_stop", "secondary", 96),
-            ("重启服务", "restart_spooler", "secondary", 96),
-            ("彻底清除后台文件", "purge_spool_files", "primary", 150),
-        ):
-            Button(acts, text, command=lambda a=aid: self.run_action(a),
-                   variant=variant, c=c, height=30, width=width).pack(side="left", padx=(0, 8))
-        tk.Label(inner, text="彻底清除会停止服务、删除 spool\\PRINTERS 下的 .SHD/.SPL 残留、再启动服务；"
-                            "队列中未完成的作业会被永久丢弃。",
-                 bg=c["card"], fg=c["text_muted"], font=ui_font(8),
-                 justify="left", wraplength=940).pack(anchor="w", pady=(6, 0))
-
-    # ---------------------------------------------------------------- 打印机
-    def _render_printers(self):
-        c = self.c
         printers = self.data.get("printers") or []
         jobs = self.data.get("jobs") or []
-        inner = self._card("打印机与打印队列",
-                           "共 {} 台打印机 · 队列中 {} 个作业".format(len(printers), len(jobs)))
-
-        rows = []
-        for p in printers[:12]:
-            rows.append([
-                p.get("Name", "-"),
-                p.get("DriverName", "-"),
-                p.get("PortName", "-"),
-                "共享:{}".format(p.get("ShareName") or "否") if p.get("Shared") else "本地",
-                p.get("PrinterStatus", "-"),
-            ])
-        self._table(inner, ["打印机", "驱动", "端口", "共享", "状态"], rows, "本机没有登记任何打印机")
-
-        if jobs:
-            divider(inner, c)
-            tk.Label(inner, text="队列作业", bg=c["card"], fg=c["text_secondary"],
-                     font=ui_font(9, "bold")).pack(anchor="w", pady=(0, 4))
-            for j in jobs[:8]:
-                tk.Label(inner, text="· [{}] {} · {} · {}".format(
-                    j.get("Printer", "-"), j.get("DocumentName", "-"),
-                    j.get("JobStatus", "-"), j.get("Id", "-")),
-                    bg=c["card"], fg=c["text_muted"], font=ui_font(8),
-                    anchor="w").pack(fill="x")
-
-        acts = tk.Frame(inner, bg=c["card"])
-        acts.pack(fill="x", pady=(SP["sm"], 0))
-        for text, aid, variant, width in (
-            ("清空打印队列", "clear_queue_and_restart", "secondary", 130),
-            ("清空所有打印机", "clear_all_printers", "secondary", 130),
-            ("删除网络打印机连接", "clear_printer_connections", "secondary", 160),
-        ):
-            Button(acts, text, command=lambda a=aid: self.run_action(a),
-                   variant=variant, c=c, height=30, width=width).pack(side="left", padx=(0, 8))
-        tk.Label(inner, text="「清空所有打印机」会删除本机全部打印机对象（驱动与端口保留），"
-                            "删除后需重新添加；「删除网络打印机连接」只清 \\\\主机\\共享名 形式的连接。",
-                 bg=c["card"], fg=c["text_muted"], font=ui_font(8),
-                 justify="left", wraplength=940).pack(anchor="w", pady=(6, 0))
-
-    # ---------------------------------------------------------------- 驱动
-    def _render_drivers(self):
-        c = self.c
-        drivers = self.data.get("drivers") or []
-        inner = self._card("打印驱动", "共 {} 个驱动".format(len(drivers)))
-        rows = []
-        for d in drivers[:15]:
-            rows.append([d.get("Name", "-"), d.get("Manufacturer", "-"),
-                         d.get("DriverVersion", "-"), d.get("PrinterEnvironment", "-")])
-        self._table(inner, ["驱动名称", "厂商", "版本", "环境"], rows, "驱动列表为空")
-
-        acts = tk.Frame(inner, bg=c["card"])
-        acts.pack(fill="x", pady=(SP["sm"], 0))
-        Button(acts, "卸载第三方驱动", command=lambda: self.run_action("remove_thirdparty_drivers"),
-               variant="secondary", c=c, height=30, width=150).pack(side="left")
-        tk.Label(inner, text="只删除非微软内置驱动（保留 Microsoft/Generic/Universal/PDF/XPS/Fax），"
-                            "被驱动占用的打印机需先删除。",
-                 bg=c["card"], fg=c["text_muted"], font=ui_font(8),
-                 justify="left", wraplength=940).pack(anchor="w", pady=(6, 0))
-
-    # ---------------------------------------------------------------- 网络
-    def _render_network(self):
-        c = self.c
         ips = self.data.get("ip") or []
-        inner = self._card("局域网查看", "第三方工具里的「局域网查看器」，这里做成只读采集 + 主动扫描")
+        ipv4 = ""
+        for row in ips:
+            if row.get("ipv4"):
+                ipv4 = str(row["ipv4"]).split(",")[0]
+                break
 
-        rows = []
-        for r in ips:
-            rows.append([r.get("alias", "-"), r.get("ipv4", "-"),
-                         r.get("gateway", "-"), r.get("dns", "-")])
-        self._table(inner, ["网卡", "IPv4", "网关", "DNS"], rows, "未取到 IPv4 配置")
+        self._section_title(parent, "概览", "本机状态与常用入口")
 
-        divider(inner, c)
+        stats = tk.Frame(parent, bg=c["app"])
+        stats.pack(fill="x", pady=(0, SP["md"]))
+        for i in range(4):
+            stats.columnconfigure(i, weight=1, uniform="stat")
 
-        # 网段扫描
-        line = tk.Frame(inner, bg=c["card"])
-        line.pack(fill="x")
-        tk.Label(line, text="网段", bg=c["card"], fg=c["text_secondary"],
-                 font=ui_font(9)).pack(side="left")
-        self._entry(line, self.prefix_var, 16).pack(side="left", padx=(8, 8))
-        Button(line, "扫描存活主机", command=self.scan, variant="secondary",
-               c=c, height=28, width=120).pack(side="left")
-        tk.Label(line, text="（形如 192.168.1.，扫描 1-254）", bg=c["card"],
-                 fg=c["text_muted"], font=ui_font(8)).pack(side="left", padx=(8, 0))
+        def _stat(col, label, value, color):
+            box = tk.Frame(stats, bg=c["card"], highlightbackground=c["border"],
+                           highlightthickness=1)
+            box.grid(row=0, column=col, sticky="nsew",
+                     padx=(0, SP["md"]) if col < 3 else (0, 0))
+            tk.Label(box, text=label, bg=c["card"], fg=c["text_muted"],
+                     font=ui_font(8)).pack(anchor="w", padx=SP["md"], pady=(SP["md"], 2))
+            tk.Label(box, text=value, bg=c["card"], fg=color,
+                     font=ui_font(12, "bold")).pack(anchor="w", padx=SP["md"], pady=(0, SP["md"]))
 
-        if self.scan_hint:
-            tk.Label(inner, text=self.scan_hint, bg=c["card"], fg=c["text_muted"],
-                     font=ui_font(8), justify="left", wraplength=940).pack(anchor="w", pady=(6, 0))
-        if self.scan_out:
-            tk.Label(inner, text="存活 {} 台：{}".format(len(self.scan_out), "  ".join(self.scan_out)),
-                     bg=c["card"], fg=c["pass"], font=mono_font(8),
-                     justify="left", wraplength=940).pack(anchor="w", pady=(4, 0))
+        status = str(sp.get("status") or "未知")
+        _stat(0, "Print Spooler", status,
+              c["pass"] if status.lower() == "running" else c["fail"])
+        _stat(1, "打印机", "{} 台".format(len(printers)), c["text"])
+        _stat(2, "队列作业", "{} 个".format(len(jobs)),
+              c["warn"] if jobs else c["text"])
+        _stat(3, "本机 IPv4", ipv4 or "—", c["primary"])
 
-        divider(inner, c)
+        # 快速入口
+        quick = tk.Frame(parent, bg=c["app"])
+        quick.pack(fill="x", pady=(0, SP["lg"]))
+        for text, cmd, variant in (
+            ("开始智能诊断", lambda: self.app.navigate("diagnosis"), "primary"),
+            ("智能修复", lambda: self.app.navigate("repair"), "secondary"),
+            ("快照管理", lambda: self.app.navigate("snapshots"), "secondary"),
+            ("一键系统优化", self._run_optim_plan, "success"),
+        ):
+            Button(quick, text, command=cmd, variant=variant, c=c,
+                   height=30, width=132, font_size=9).pack(side="left", padx=(0, SP["sm"]))
 
-        # Ping
-        pline = tk.Frame(inner, bg=c["card"])
-        pline.pack(fill="x")
-        tk.Label(pline, text="Ping", bg=c["card"], fg=c["text_secondary"],
-                 font=ui_font(9)).pack(side="left")
-        self._entry(pline, self.ping_var, 20).pack(side="left", padx=(8, 8))
-        Button(pline, "测试连通性", command=self.do_ping, variant="secondary",
-               c=c, height=28, width=110).pack(side="left")
-        if self.ping_out:
-            tk.Label(inner, text=self.ping_out, bg=c["input"], fg=c["text_secondary"],
-                     font=mono_font(8), justify="left", anchor="w",
-                     wraplength=940).pack(fill="x", pady=(6, 0), ipady=6)
+        # 常用工具
+        self._section_title(parent, "常用工具", "点击卡片执行或打开")
+        picks: List[Dict[str, Any]] = []
+        wanted = ["restart_spooler", "purge_spool_files", "ping", "scan", "ip",
+                  "optim_plan", "bsod_logs", "antivirus_status", "time_status"]
+        flat = {it.get("id"): it for cat in self._cats for it in cat.get("items") or []}
+        for wid in wanted:
+            if wid in flat:
+                picks.append(flat[wid])
+        if picks:
+            self._tool_grid(parent, picks[:6])
+        self._render_log(parent)
 
-    # ---------------------------------------------------------------- IP 修改
-    def _render_ip_form(self):
+    # ---------------------------------------------------------------- 软件仓库
+    def _render_repo(self, parent):
         c = self.c
-        inner = self._card("IP 地址修改器", "先出变更计划，确认后才提权执行；参数在内核消毒")
+        data = api.software_repo_scan()
+        self._repo_data = data
 
+        self._section_title(parent, "软件仓库",
+                            data.get("root") or api.software_repo_root())
+
+        if not data.get("exists"):
+            self._empty(parent, "找不到软件仓库",
+                        (data.get("error") or "") +
+                        "\n\n默认目录：F:\\05-软件工具\\收藏软件库。"
+                        "请在系统设置里修改 software_repo.root，或插好 U 盘后点「刷新」。")
+            return
+
+        cats = data.get("categories") or []
+        total = data.get("total") or 0
+        tk.Label(parent, text="共 {} 个分类 · {} 个条目（只建索引，不复制文件）".format(len(cats), total),
+                 bg=c["app"], fg=c["text_muted"], font=ui_font(8)).pack(anchor="w", pady=(0, SP["sm"]))
+
+        # 分类胶囊：多行网格，避免分类过多时超出右边界
+        chips = tk.Frame(parent, bg=c["app"])
+        chips.pack(fill="x", pady=(0, SP["md"]))
+        chip_cols = 5
+        for i in range(chip_cols):
+            chips.columnconfigure(i, weight=1, uniform="repo_chip")
+        self._repo_chip(chips, "全部", "", len(cats), total, 0, 0)
+        for idx, cat in enumerate(cats, start=1):
+            r, col = divmod(idx, chip_cols)
+            self._repo_chip(chips, cat["name"], cat["name"],
+                            len(cat.get("items") or []), None, r, col)
+
+        # 条目
+        if self._repo_cat:
+            items = []
+            for cat in cats:
+                if cat["name"] == self._repo_cat:
+                    items = list(cat.get("items") or [])
+                    break
+        else:
+            items = []
+            for cat in cats:
+                items.extend(cat.get("items") or [])
+
+        shown = items[:72]
+        cards = [self._repo_card_item(it) for it in shown]
+        if cards:
+            self._tool_grid(parent, cards)
+        else:
+            self._empty(parent, "这个分类没有条目", "换个分类，或用右上角搜索。")
+        if len(items) > len(shown):
+            tk.Label(parent, text="共 {} 项，已显示前 {} 项；点上方分类或搜索可缩小范围。".format(
+                len(items), len(shown)), bg=c["app"], fg=c["text_muted"],
+                font=ui_font(8)).pack(anchor="w", pady=(SP["sm"], 0))
+        self._render_log(parent)
+
+    def _repo_chip(self, parent, text, key, count, total, row=0, col=0):
+        c = self.c
+        selected = (self._repo_cat == key)
+        bg = c["primary_soft"] if selected else c["card"]
+        fg = c["primary"] if selected else c["text_secondary"]
+        label = text if total is None else "{} ({})".format(text, total)
+        lab = tk.Label(parent, text=label, bg=bg, fg=fg, font=ui_font(8, "bold" if selected else "normal"),
+                       padx=10, pady=5, cursor="hand2",
+                       highlightbackground=c["border"], highlightthickness=1)
+        lab.grid(row=row, column=col, sticky="w", padx=(0, 6), pady=2)
+
+        def _click(_e=None, k=key):
+            self._repo_cat = k
+            self._render_content()
+
+        lab.bind("<Button-1>", _click)
+
+    def _repo_card_item(self, it: Dict[str, Any]) -> Dict[str, Any]:
+        kind = it.get("kind")
+        mapping = {
+            "installer": "repo_install",
+            "script": "repo_script",
+            "portable": "repo_portable",
+            "folder": "repo_folder",
+            "archive": "repo_archive",
+            "file": "repo_folder",
+        }
+        parts = [it.get("category") or ""]
+        size = int(it.get("size") or 0)
+        if size:
+            parts.append(self._human_size(size))
+        if it.get("desc"):
+            parts.append(it["desc"])
+        return {
+            "kind": mapping.get(kind, "repo_folder"),
+            "id": it.get("path"),
+            "path": it.get("path"),
+            "exe": it.get("exe") or "",
+            "name": it.get("name") or "?",
+            "desc": " · ".join(p for p in parts if p),
+            "risk": None,
+            "icon": it.get("icon") or "file",
+            "source": "repo",
+        }
+
+    @staticmethod
+    def _human_size(size: int) -> str:
+        n = float(size)
+        for unit in ("B", "KB", "MB", "GB"):
+            if n < 1024 or unit == "GB":
+                return ("%.0f %s" if unit == "B" else "%.1f %s") % (n, unit)
+            n /= 1024.0
+        return "%.1f GB" % n
+
+    # ---------------------------------------------------------------- 工具网格
+    def _tool_grid(self, parent, items: List[Dict[str, Any]], cols: int = 3):
+        c = self.c
+        grid = tk.Frame(parent, bg=c["app"])
+        grid.pack(fill="x")
+        for i in range(cols):
+            grid.columnconfigure(i, weight=1, uniform="tool")
+
+        for idx, item in enumerate(items):
+            r, col = divmod(idx, cols)
+            self._tool_card(grid, item, r, col, cols)
+
+    def _tool_card(self, grid, item: Dict[str, Any], row: int, col: int, cols: int):
+        c = self.c
+        card = tk.Frame(grid, bg=c["card"], cursor="hand2",
+                        highlightbackground=c["border"], highlightthickness=1)
+        card.grid(row=row, column=col, sticky="nsew",
+                  padx=(0, SP["md"]) if col < cols - 1 else (0, 0),
+                  pady=(0, SP["md"]))
+
+        inner = tk.Frame(card, bg=c["card"])
+        inner.pack(fill="both", expand=True, padx=SP["md"], pady=SP["md"])
+        # 行 1 吃掉多余高度，让徽标始终贴底，同一行卡片观感齐平
+        inner.columnconfigure(0, weight=1)
+        inner.rowconfigure(1, weight=1)
+
+        head = tk.Frame(inner, bg=c["card"])
+        head.grid(row=0, column=0, sticky="ew")
+        icon = tk.Canvas(head, width=22, height=22, bg=c["card"], highlightthickness=0)
+        icon.pack(side="left", padx=(0, 6))
+        draw_icon(icon, item.get("icon") or "tool", 11, 11, 16,
+                  c["primary"] if item.get("primary") else c["text_secondary"], 1.4)
+        tk.Label(head, text=item.get("name", "?"), bg=c["card"], fg=c["text"],
+                 font=ui_font(9, "bold"), anchor="w",
+                 wraplength=190, justify="left").pack(side="left", fill="x", expand=True)
+
+        desc = str(item.get("desc") or "")
+        if len(desc) > 120:
+            desc = desc[:118] + "…"
+        tk.Label(inner, text=desc, bg=c["card"], fg=c["text_muted"],
+                 font=ui_font(8), anchor="nw", justify="left",
+                 wraplength=210).grid(row=1, column=0, sticky="new", pady=(6, 6))
+
+        badges = tk.Frame(inner, bg=c["card"])
+        badges.grid(row=2, column=0, sticky="w")
+        kind = item.get("kind")
+        risk = item.get("risk")
+        if risk and risk in RISK_META:
+            key, text = RISK_META[risk]
+            Chip(badges, text, c[key], soft=c.get(key + "_soft"), c=c,
+                 height=20, font_size=8).pack(side="left", padx=(0, 5))
+        elif kind in KIND_META:
+            key, text = KIND_META[kind]
+            Chip(badges, text, c[key], soft=c.get(key + "_soft"), c=c,
+                 height=20, font_size=8).pack(side="left", padx=(0, 5))
+        if item.get("sensitive"):
+            Chip(badges, "敏感工具", c["fail"], soft=c.get("fail_soft"), c=c,
+                 height=20, font_size=8).pack(side="left")
+
+        # 点击（含所有子控件）
+        def _run(_e=None, it=item):
+            self._dispatch(it)
+
+        self._bind_tree(card, _run)
+        card.bind("<Enter>", lambda _e: card.configure(highlightbackground=c["primary"]))
+        card.bind("<Leave>", lambda _e: card.configure(highlightbackground=c["border"]))
+
+    def _bind_tree(self, widget, fn):
+        widget.bind("<Button-1>", fn)
+        for child in widget.winfo_children():
+            self._bind_tree(child, fn)
+
+    # ---------------------------------------------------------------- 分发
+    def _dispatch(self, item: Dict[str, Any]):
+        kind = item.get("kind")
+        if kind == "action":
+            self.run_action(item["id"])
+        elif kind == "panel":
+            self.open_panel(item["id"])
+        elif kind == "readonly":
+            self._run_readonly(item["id"])
+        elif kind == "dialog":
+            self._open_dialog(item["id"])
+        elif kind == "plan":
+            self._run_optim_plan()
+        elif kind == "exe":
+            self._launch_exe(item)
+        elif kind == "archive":
+            messagebox.showinfo("压缩包", "这是压缩包，需要先手动解压：\n{}".format(item.get("path")))
+            api.toolshelf_open(item.get("path") or "")
+        elif kind == "folder":
+            if not api.toolshelf_open(item.get("path") or ""):
+                messagebox.showerror("打开失败", "无法打开目录。")
+        elif kind in ("repo_install", "repo_script", "repo_portable"):
+            self._launch_repo(item)
+        elif kind == "repo_archive":
+            res = api.software_repo_launch(item.get("path") or "")
+            messagebox.showinfo("压缩包", res.get("message") or "已打开所在目录。")
+        elif kind == "repo_folder":
+            res = api.software_repo_launch(item.get("path") or "")
+            if not res.get("ok"):
+                messagebox.showerror("打开失败", res.get("message") or "")
+        elif kind == "cleanup":
+            self._dialog_cleanup(item["id"])
+
+    # ---------------------------------------------------------------- 外部工具
+    # ---------------------------------------------------------------- 厂商清理
+    def _dialog_cleanup(self, vendor: str):
+        c = self.c
+        prof = next((p for p in api.cleanup_profiles() if p["id"] == vendor), None)
+        name = (prof or {}).get("name", vendor)
+
+        win = tk.Toplevel(self)
+        win.title("安全软件残留清理 - {}".format(name))
+        win.configure(bg=c["app"])
+        win.geometry("760x560")
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+
+        tk.Label(win, text="{} 残留清理".format(name), bg=c["app"], fg=c["text"],
+                 font=ui_font(11, "bold")).pack(anchor="w", padx=SP["lg"], pady=(SP["lg"], 2))
+        tk.Label(win, text="先扫描命中项；清理前会备份启动项并生成删除清单。",
+                 bg=c["app"], fg=c["text_muted"], font=ui_font(8)).pack(anchor="w", padx=SP["lg"])
+
+        frame = tk.Frame(win, bg=c["input"], highlightbackground=c["border"], highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=SP["lg"], pady=SP["sm"])
+        text = tk.Text(frame, bg=c["input"], fg=c["text_secondary"], relief="flat",
+                       font=mono_font(9), wrap="word", padx=10, pady=8)
+        sb = tk.Scrollbar(frame, command=text.yview)
+        text.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.insert("1.0", "正在扫描残留…")
+        text.configure(state="disabled")
+
+        def _set_text(value):
+            if not win.winfo_exists():
+                return
+            text.configure(state="normal")
+            text.delete("1.0", "end")
+            text.insert("1.0", value or "（无内容）")
+            text.configure(state="disabled")
+
+        def _scan_err(exc):
+            _set_text("扫描失败：{}".format(exc))
+
+        api.run_async(self, lambda: api.cleanup_scan_text(vendor), _set_text, _scan_err)
+
+        foot = tk.Frame(win, bg=c["app"])
+        foot.pack(fill="x", padx=SP["lg"], pady=(0, SP["lg"]))
+
+        def _official():
+            path = api.cleanup_official_tool(vendor)
+            if not path:
+                messagebox.showinfo("未找到", "软件仓库里没有找到该厂商的官方卸载工具。", parent=win)
+                return
+            if messagebox.askokcancel("运行官方卸载工具", path + "\n\n先运行官方卸载器更安全，继续？",
+                                      icon="warning", parent=win):
+                api.software_repo_launch(path)
+
+        def _clean():
+            if not messagebox.askokcancel(
+                    "高风险清理",
+                    "将停止相关进程，并删除厂商服务/驱动、目录、启动项、计划任务。\n"
+                    "清理前会自动导出启动项备份，并创建系统快照。\n\n确认继续？",
+                    icon="warning", parent=win):
+                return
+            typed = simpledialog.askstring(
+                "最后确认", "要执行「{}」清理请输入 CONFIRM：".format(name), parent=win)
+            if (typed or "").strip().upper() != "CONFIRM":
+                return
+            win.destroy()
+            api.run_async(self, lambda: api.cleanup_run(vendor),
+                          self._on_cleanup_done, self._on_cleanup_error)
+
+        Button(foot, "执行清理（高风险）", command=_clean, variant="danger", c=self.c,
+               height=30, width=140, font_size=9).pack(side="right")
+        Button(foot, "先跑官方卸载工具", command=_official, variant="secondary", c=self.c,
+               height=30, width=150, font_size=9).pack(side="right", padx=(0, SP["sm"]))
+        Button(foot, "关闭", command=win.destroy, variant="ghost", c=self.c,
+               height=30, width=80, font_size=9).pack(side="right", padx=(0, SP["sm"]))
+
+    def _on_cleanup_done(self, result: Dict[str, Any]):
+        lines = ["厂商：{}".format(result.get("vendor_name") or result.get("vendor") or "")]
+        if result.get("ok"):
+            lines.append("✅ 清理脚本已执行")
+        else:
+            lines.append("❌ 执行失败：{}".format(result.get("error") or "未知错误"))
+        if result.get("result"):
+            lines.append("输出：{}".format(result["result"]))
+        if result.get("verify"):
+            lines.append("验证：{}".format(result["verify"]))
+        if result.get("snapshot_id"):
+            lines.append("快照：{}".format(result["snapshot_id"]))
+        lines.append("")
+        lines.append("部分服务/驱动需要重启后才会彻底消失；建议重启一次再复查。")
+        self._append_log("厂商清理完成：{}".format(result.get("vendor_name") or result.get("vendor")))
+        self._paint_log()
+        self._show_text_dialog("清理结果", "\n".join(lines))
+
+    def _on_cleanup_error(self, exc):
+        self._show_text_dialog("清理失败", str(exc))
+
+    def _launch_repo(self, item: Dict[str, Any]):
+        path = item.get("path") or ""
+        is_install = item.get("kind") in ("repo_install", "repo_script")
+        body = "{}\n\n{}".format(item.get("name"), path)
+        if is_install:
+            body += "\n\n将启动安装程序 / 脚本（可能弹 UAC）。"
+        title = "运行安装包" if is_install else "启动工具"
+        if not messagebox.askokcancel(title, body + "\n\n继续？", icon="warning"):
+            return
+        res = api.software_repo_launch(path)
+        if res.get("ok"):
+            self._append_log("已启动：{}".format(item.get("name")))
+            self._paint_log()
+        else:
+            messagebox.showerror("启动失败", res.get("message") or path)
+
+    def _launch_exe(self, item: Dict[str, Any]):
+        path = item.get("path") or ""
+        body = "{}\n\n{}".format(item.get("name"), path)
+        if item.get("sensitive"):
+            body = "⚠ 这是敏感工具，请确认来源可靠。\n\n" + body
+        if not messagebox.askokcancel("启动工具", body + "\n\n启动这个程序？", icon="warning"):
+            return
+        if api.toolshelf_launch(path):
+            self._append_log("已启动：{}".format(item.get("name")))
+            self._paint_log()
+        else:
+            messagebox.showerror("启动失败", "无法启动：\n{}".format(path))
+
+    def _import_tools(self):
+        names = [c["name"] for c in self._cats if c["kind"] == "tools"]
+        if not names:
+            names = ["我的工具"]
+        paths = filedialog.askopenfilenames(
+            title="选择要导入的工具",
+            filetypes=[("可执行文件", "*.exe *.bat *.cmd *.msc"), ("全部文件", "*.*")])
+        if not paths:
+            return
+        target = self._ask_category(names)
+        if not target:
+            return
+        copied = api.toolshelf_import(list(paths), target)
+        if copied:
+            messagebox.showinfo("导入完成", "已导入 {} 个工具到「{}」。".format(len(copied), target))
+            self.reload()
+        else:
+            messagebox.showerror("导入失败", "没有文件被复制。")
+
+    def _ask_category(self, names: List[str]) -> Optional[str]:
+        c = self.c
+        win = tk.Toplevel(self)
+        win.title("选择分类")
+        win.configure(bg=c["app"])
+        win.geometry("320x{}".format(120 + 26 * min(len(names), 8)))
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+
+        tk.Label(win, text="导入到哪个分类？", bg=c["app"], fg=c["text"],
+                 font=ui_font(10, "bold")).pack(anchor="w", padx=SP["lg"], pady=(SP["lg"], SP["sm"]))
+        var = tk.StringVar(value=names[0])
+        box = tk.Frame(win, bg=c["app"])
+        box.pack(fill="x", padx=SP["lg"])
+        om = tk.OptionMenu(box, var, *names)
+        om.configure(bg=c["input"], fg=c["text"], activebackground=c["card_hover"],
+                     activeforeground=c["text"], highlightthickness=1,
+                     highlightbackground=c["border"], relief="flat",
+                     font=ui_font(9))
+        om["menu"].configure(bg=c["card"], fg=c["text"], font=ui_font(9))
+        om.pack(fill="x")
+
+        result = {"value": None}
+
+        def _ok():
+            result["value"] = var.get()
+            win.destroy()
+
+        foot = tk.Frame(win, bg=c["app"])
+        foot.pack(fill="x", padx=SP["lg"], pady=SP["lg"])
+        Button(foot, "导入", command=_ok, variant="primary", c=c,
+               height=30, width=90, font_size=9).pack(side="right")
+        Button(foot, "取消", command=win.destroy, variant="ghost", c=c,
+               height=30, width=90, font_size=9).pack(side="right", padx=(0, SP["sm"]))
+        win.wait_window()
+        return result["value"]
+
+    def _open_shelf_dir(self):
+        if not api.toolshelf_open(api.toolshelf_root()):
+            messagebox.showerror("打开失败", "无法打开工具目录。")
+
+    def _choose_repo_root(self):
+        cur = api.software_repo_root()
+        initial = cur if os.path.isdir(cur) else os.path.splitdrive(cur)[0] + "\\"
+        path = filedialog.askdirectory(title="选择软件仓库根目录（U 盘软件总目录）",
+                                       initialdir=initial)
+        if not path:
+            return
+        api.software_repo_set_root(path)
+        messagebox.showinfo("已保存", "软件仓库目录已改为：\n{}\n\n点「刷新」或重新进入本页生效。".format(path))
+        self._cat_key = "software_repo"
+        self.reload()
+
+    # ---------------------------------------------------------------- 只读诊断
+    def _run_readonly(self, key: str):
+        title = {
+            "bsod_logs": "蓝屏 / 系统错误日志",
+            "time_status": "时间同步状态",
+            "antivirus_status": "安全软件检测",
+            "firewall_status": "防火墙配置",
+            "runtime_status": "运行库 / .NET / DirectX",
+        }.get(key, "只读诊断")
+
+        def _ok(result):
+            t, text = result if isinstance(result, tuple) else (title, str(result))
+            self._show_text_dialog(t or title, text)
+
+        def _err(exc):
+            self._show_text_dialog(title, "读取失败：{}".format(exc))
+
+        api.run_async(self, lambda: api.toolshelf_readonly(key), _ok, _err)
+
+    def _show_text_dialog(self, title: str, text: str):
+        c = self.c
+        win = tk.Toplevel(self)
+        win.title(title)
+        win.configure(bg=c["app"])
+        win.geometry("720x520")
+        win.transient(self.winfo_toplevel())
+
+        tk.Label(win, text=title, bg=c["app"], fg=c["text"],
+                 font=ui_font(11, "bold")).pack(anchor="w", padx=SP["lg"], pady=(SP["lg"], SP["sm"]))
+        frame = tk.Frame(win, bg=c["input"], highlightbackground=c["border"], highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=SP["lg"], pady=(0, SP["md"]))
+        text_w = tk.Text(frame, bg=c["input"], fg=c["text_secondary"], relief="flat",
+                         font=mono_font(9), wrap="word", padx=10, pady=8,
+                         insertbackground=c["text"])
+        sb = tk.Scrollbar(frame, command=text_w.yview)
+        text_w.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        text_w.pack(side="left", fill="both", expand=True)
+        text_w.insert("1.0", text or "（无内容）")
+        text_w.configure(state="disabled")
+
+        Button(win, "关闭", command=win.destroy, variant="secondary", c=c,
+               height=30, width=90, font_size=9).pack(anchor="e", padx=SP["lg"], pady=(0, SP["lg"]))
+
+    # ---------------------------------------------------------------- 交互对话框
+    def _open_dialog(self, key: str):
+        if key == "ip":
+            self._dialog_ip()
+        elif key == "ping":
+            self._dialog_ping()
+        elif key == "scan":
+            self._dialog_scan()
+
+    def _dialog_ip(self):
+        c = self.c
         adapters = self.data.get("adapters") or []
         names = [a.get("Name") for a in adapters if a.get("Name")]
-        if names and self.adapter_var.get() not in names:
-            self.adapter_var.set(names[0])
 
-        r1 = tk.Frame(inner, bg=c["card"])
-        r1.pack(fill="x", pady=(0, 6))
-        tk.Label(r1, text="网卡", bg=c["card"], fg=c["text_secondary"],
-                 font=ui_font(9), width=8, anchor="w").pack(side="left")
+        win = tk.Toplevel(self)
+        win.title("IP 地址设置")
+        win.configure(bg=c["app"])
+        win.geometry("440x360")
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+
+        tk.Label(win, text="IP 地址设置", bg=c["app"], fg=c["text"],
+                 font=ui_font(11, "bold")).pack(anchor="w", padx=SP["lg"], pady=(SP["lg"], SP["sm"]))
+
+        form = tk.Frame(win, bg=c["app"])
+        form.pack(fill="x", padx=SP["lg"])
+
+        def _field(label, default=""):
+            row = tk.Frame(form, bg=c["app"])
+            row.pack(fill="x", pady=3)
+            tk.Label(row, text=label, bg=c["app"], fg=c["text_muted"], width=8,
+                     anchor="w", font=ui_font(9)).pack(side="left")
+            var = tk.StringVar(value=default)
+            tk.Entry(row, textvariable=var, bg=c["input"], fg=c["text"],
+                     insertbackground=c["text"], relief="flat", font=ui_font(9),
+                     highlightthickness=1, highlightbackground=c["border"],
+                     highlightcolor=c["primary"]).pack(side="left", fill="x", expand=True, ipady=3)
+            return var
+
+        adapter_var = tk.StringVar(value=names[0] if names else "")
+        row = tk.Frame(form, bg=c["app"])
+        row.pack(fill="x", pady=3)
+        tk.Label(row, text="网卡", bg=c["app"], fg=c["text_muted"], width=8,
+                 anchor="w", font=ui_font(9)).pack(side="left")
         if names:
-            om = tk.OptionMenu(r1, self.adapter_var, *names)
+            om = tk.OptionMenu(row, adapter_var, *names)
             om.configure(bg=c["input"], fg=c["text"], activebackground=c["card_hover"],
                          activeforeground=c["text"], highlightthickness=1,
                          highlightbackground=c["border"], relief="flat",
-                         font=ui_font(9), width=34)
+                         font=ui_font(9), width=30)
             om["menu"].configure(bg=c["card"], fg=c["text"], font=ui_font(9))
-            om.pack(side="left")
+            om.pack(side="left", fill="x", expand=True)
         else:
-            tk.Label(r1, text="（没有处于连接状态的网卡）", bg=c["card"],
-                     fg=c["text_muted"], font=ui_font(9)).pack(side="left")
+            tk.Label(row, text="（无已连接网卡）", bg=c["app"], fg=c["text_muted"],
+                     font=ui_font(9)).pack(side="left")
 
-        def field(label, var, width=18):
-            row = tk.Frame(inner, bg=c["card"])
-            row.pack(fill="x", pady=2)
-            tk.Label(row, text=label, bg=c["card"], fg=c["text_secondary"],
-                     font=ui_font(9), width=8, anchor="w").pack(side="left")
-            self._entry(row, var, width).pack(side="left")
+        ip_var = _field("IP", "")
+        mask_var = _field("掩码", "255.255.255.0")
+        gw_var = _field("网关", "")
+        dns_var = _field("DNS", "")
 
-        field("IP 地址", self.ip_var)
-        field("子网掩码", self.mask_var)
-        field("默认网关", self.gw_var)
-        field("DNS", self.dns_var, 30)
-        tk.Label(inner, text="DNS 可多个，用逗号分隔；网关留空表示不设默认网关。",
-                 bg=c["card"], fg=c["text_muted"], font=ui_font(8)).pack(anchor="w", pady=(2, 0))
+        hint = tk.Label(win, text="执行期间当前网络会短暂中断。", bg=c["app"],
+                        fg=c["text_muted"], font=ui_font(8))
+        hint.pack(anchor="w", padx=SP["lg"], pady=(SP["sm"], 0))
 
-        acts = tk.Frame(inner, bg=c["card"])
-        acts.pack(fill="x", pady=(SP["sm"], 0))
-        Button(acts, "应用静态 IP", command=self.apply_ip, variant="primary",
-               c=c, height=30, width=130).pack(side="left")
-        Button(acts, "恢复自动获取(DHCP)", command=self.restore_dhcp, variant="secondary",
-               c=c, height=30, width=160).pack(side="left", padx=(8, 0))
-        tk.Label(inner, text="执行前会弹出变更计划与 UAC；网卡 IP 变更期间网络会短暂中断。",
-                 bg=c["card"], fg=c["text_muted"], font=ui_font(8),
-                 justify="left", wraplength=940).pack(anchor="w", pady=(6, 0))
+        foot = tk.Frame(win, bg=c["app"])
+        foot.pack(fill="x", padx=SP["lg"], pady=SP["lg"])
 
-    # ---------------------------------------------------------------- 快捷入口
-    def _render_panels(self):
+        def _apply():
+            try:
+                plan = api.build_ip_plan(adapter_var.get(), ip_var.get(), mask_var.get(),
+                                         gw_var.get(), dns_var.get())
+            except ValueError as exc:
+                messagebox.showerror("参数不合法", str(exc), parent=win)
+                return
+            msg = ("网卡：{}\nIP：{}/{}\n网关：{}\nDNS：{}").format(
+                plan["adapter"], plan["ip"], plan["prefix_len"],
+                plan["gateway"] or "（不设置）", ", ".join(plan["dns"]) or "（不修改）")
+            if not messagebox.askokcancel("确认修改 IP", msg + "\n\n确认执行？",
+                                          icon="warning", parent=win):
+                return
+            win.destroy()
+            self._busy = True
+            self._append_log("提交 IP 变更：{} → {}".format(plan["adapter"], plan["ip"]))
+            api.execute_payload_tool("apply_static_ip", {
+                "adapter": plan["adapter"], "ip": plan["ip"], "mask": plan["mask"],
+                "gateway": plan["gateway"], "dns": ", ".join(plan["dns"]),
+            }, self._on_action_done, self._on_action_error, self)
+
+        def _dhcp():
+            adapter = adapter_var.get().strip()
+            if not adapter:
+                messagebox.showerror("缺少参数", "请先选择网卡。", parent=win)
+                return
+            if not messagebox.askokcancel("确认恢复 DHCP",
+                                          "网卡：{}\n\n将改回自动获取 IP 与 DNS。".format(adapter),
+                                          icon="warning", parent=win):
+                return
+            win.destroy()
+            self._busy = True
+            self._append_log("提交 DHCP 恢复：{}".format(adapter))
+            api.execute_payload_tool("restore_dhcp", {"adapter": adapter},
+                                     self._on_action_done, self._on_action_error, self)
+
+        Button(foot, "应用静态 IP", command=_apply, variant="primary", c=c,
+               height=30, width=110, font_size=9).pack(side="right")
+        Button(foot, "恢复 DHCP", command=_dhcp, variant="secondary", c=c,
+               height=30, width=100, font_size=9).pack(side="right", padx=(0, SP["sm"]))
+        Button(foot, "取消", command=win.destroy, variant="ghost", c=c,
+               height=30, width=80, font_size=9).pack(side="right", padx=(0, SP["sm"]))
+
+    def _dialog_ping(self):
         c = self.c
-        inner = self._card("系统面板快捷入口", "只打开系统自带界面，不做任何修改")
-        row = tk.Frame(inner, bg=c["card"])
-        row.pack(fill="x")
-        for key, (label, _cmd) in api.system_panels().items():
-            Button(row, label, command=lambda k=key: self.open_panel(k),
-                   variant="ghost", c=c, height=30, width=150).pack(side="left", padx=(0, 8))
+        win = tk.Toplevel(self)
+        win.title("Ping 连通性测试")
+        win.configure(bg=c["app"])
+        win.geometry("560x420")
+        win.transient(self.winfo_toplevel())
 
-    # ---------------------------------------------------------------- 日志
-    def _render_log(self):
+        tk.Label(win, text="Ping 连通性测试", bg=c["app"], fg=c["text"],
+                 font=ui_font(11, "bold")).pack(anchor="w", padx=SP["lg"], pady=(SP["lg"], SP["sm"]))
+        top = tk.Frame(win, bg=c["app"])
+        top.pack(fill="x", padx=SP["lg"])
+        host_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=host_var, bg=c["input"], fg=c["text"],
+                 insertbackground=c["text"], relief="flat", font=ui_font(9),
+                 highlightthickness=1, highlightbackground=c["border"],
+                 highlightcolor=c["primary"]).pack(side="left", fill="x", expand=True, ipady=4)
+
+        out = tk.Text(win, bg=c["input"], fg=c["text_secondary"], relief="flat",
+                      font=mono_font(9), wrap="word", padx=10, pady=8, height=12)
+        out.pack(fill="both", expand=True, padx=SP["lg"], pady=SP["sm"])
+
+        def _go():
+            host = host_var.get().strip()
+            if not host:
+                messagebox.showinfo("请填写目标", "请输入主机名或 IP。", parent=win)
+                return
+            out.delete("1.0", "end")
+            out.insert("1.0", "正在 Ping {} …".format(host))
+
+            def _done(text):
+                out.delete("1.0", "end")
+                out.insert("1.0", (text or "").strip()[:4000] or "（无输出）")
+
+            def _err(exc):
+                out.delete("1.0", "end")
+                out.insert("1.0", "Ping 失败：{}".format(exc))
+
+            api.ping_host(host, 4, _done, _err, self)
+
+        Button(win, "开始 Ping", command=_go, variant="primary", c=c,
+               height=30, width=100, font_size=9).pack(anchor="e", padx=SP["lg"], pady=(0, SP["lg"]))
+        Button(top, "Ping", command=_go, variant="secondary", c=c,
+               height=28, width=64, font_size=9).pack(side="left", padx=(SP["sm"], 0))
+
+    def _dialog_scan(self):
         c = self.c
-        inner = self._card("执行记录", "最近 20 条，仅本页生命周期内有效")
-        self.log_box = tk.Frame(inner, bg=c["card"])
-        self.log_box.pack(fill="x")
-        self._paint_log()
+        win = tk.Toplevel(self)
+        win.title("局域网网段扫描")
+        win.configure(bg=c["app"])
+        win.geometry("620x460")
+        win.transient(self.winfo_toplevel())
 
-    def _paint_log(self):
-        if self.log_box is None:
-            return
-        c = self.c
-        for w in self.log_box.winfo_children():
-            w.destroy()
-        if not self.logs:
-            tk.Label(self.log_box, text="（还没有执行过任何动作）", bg=c["card"],
-                     fg=c["text_muted"], font=ui_font(9)).pack(anchor="w")
-            return
-        for line in self.logs[:20]:
-            tk.Label(self.log_box, text=line, bg=c["card"], fg=c["text_secondary"],
-                     font=ui_font(8), justify="left", anchor="w",
-                     wraplength=940).pack(fill="x")
+        tk.Label(win, text="局域网网段扫描", bg=c["app"], fg=c["text"],
+                 font=ui_font(11, "bold")).pack(anchor="w", padx=SP["lg"], pady=(SP["lg"], SP["sm"]))
+        top = tk.Frame(win, bg=c["app"])
+        top.pack(fill="x", padx=SP["lg"])
+        prefix = self.data.get("prefix") or "192.168.1."
+        prefix_var = tk.StringVar(value=prefix)
+        tk.Entry(top, textvariable=prefix_var, bg=c["input"], fg=c["text"],
+                 insertbackground=c["text"], relief="flat", font=ui_font(9),
+                 highlightthickness=1, highlightbackground=c["border"],
+                 highlightcolor=c["primary"]).pack(side="left", fill="x", expand=True, ipady=4)
 
-    def _append_log(self, text: str):
-        import datetime
-        stamp = datetime.datetime.now().strftime("%H:%M:%S")
-        self.logs.insert(0, "[{}] {}".format(stamp, text))
-        del self.logs[20:]
+        out = tk.Text(win, bg=c["input"], fg=c["text_secondary"], relief="flat",
+                      font=mono_font(9), wrap="word", padx=10, pady=8, height=12)
+        out.pack(fill="both", expand=True, padx=SP["lg"], pady=SP["sm"])
 
-    # ---------------------------------------------------------------- 控件
-    def _entry(self, parent, var, width):
-        c = self.c
-        return tk.Entry(parent, textvariable=var, width=width, bg=c["input"], fg=c["text"],
-                        insertbackground=c["text"], relief="flat", font=ui_font(9),
-                        highlightthickness=1, highlightbackground=c["border"],
-                        highlightcolor=c["primary"])
+        def _go():
+            p = prefix_var.get().strip()
+            out.delete("1.0", "end")
+            out.insert("1.0", "正在扫描 {}1-254 …（约 10-40 秒）".format(p))
+
+            def _done(alive):
+                out.delete("1.0", "end")
+                alive = list(alive or [])
+                if not alive:
+                    out.insert("1.0", "扫描完成，未发现存活主机。")
+                    return
+                out.insert("1.0", "存活 {} 台：\n\n".format(len(alive)) + "\n".join(alive))
+
+            def _err(exc):
+                out.delete("1.0", "end")
+                out.insert("1.0", "扫描失败：{}".format(exc))
+
+            api.scan_lan(p, _done, _err, self)
+
+        Button(win, "开始扫描", command=_go, variant="primary", c=c,
+               height=30, width=100, font_size=9).pack(anchor="e", padx=SP["lg"], pady=(0, SP["lg"]))
+        Button(top, "扫描", command=_go, variant="secondary", c=c,
+               height=28, width=64, font_size=9).pack(side="left", padx=(SP["sm"], 0))
 
     # ---------------------------------------------------------------- 动作执行
     def run_action(self, action_id: str):
@@ -433,6 +1072,7 @@ class ToolboxPage(Page):
         info = api.interpret_action_result(result)
         self._append_log("{} → {}：{}".format(result.get("name") or result.get("action_id"),
                                              info["title"], info["detail"]))
+        self._paint_log()
         if info["state"] == "fail":
             messagebox.showerror("执行失败", info["detail"])
         elif info["state"] == "warn":
@@ -447,98 +1087,112 @@ class ToolboxPage(Page):
         self._paint_log()
         messagebox.showerror("执行异常", str(exc))
 
-    # ---------------------------------------------------------------- 扫描 / Ping
-    def scan(self):
-        prefix = self.prefix_var.get().strip()
-        self.scan_hint = "正在并发探测 {}1-254，最长约 45 秒…".format(prefix)
-        self.scan_out = []
-        self._render_network_only()
-        api.scan_lan(prefix, self._on_scan_done, self._on_scan_error, self)
-
-    def _on_scan_done(self, alive):
-        self.scan_out = list(alive or [])
-        self.scan_hint = "扫描完成" if self.scan_out else "扫描完成，未发现存活主机（对方可能禁用了 ICMP）"
-        self._render_network_only()
-
-    def _on_scan_error(self, exc):
-        self.scan_hint = "扫描失败：{}".format(exc)
-        self.scan_out = []
-        self._render_network_only()
-
-    def _render_network_only(self):
-        """只重绘网络区块，避免整页重建导致表单丢失焦点。"""
-        self._render_all_safe()
-
-    def do_ping(self):
-        host = self.ping_var.get().strip()
-        if not host:
-            messagebox.showinfo("请填写目标", "请输入要 Ping 的主机名或 IP。")
+    # ---------------------------------------------------------------- 一键优化计划
+    def _run_optim_plan(self):
+        if self._plan_running:
+            messagebox.showinfo("请稍候", "优化计划正在执行中。")
             return
-        self.ping_out = "正在 Ping {} …".format(host)
-        self._render_all_safe()
-        api.ping_host(host, 4, self._on_ping_done, self._on_ping_error, self)
-
-    def _on_ping_done(self, text):
-        self.ping_out = (text or "").strip()[:1600]
-        self._render_all_safe()
-
-    def _on_ping_error(self, exc):
-        self.ping_out = "Ping 失败：{}".format(exc)
-        self._render_all_safe()
-
-    def _render_all_safe(self):
-        if self._loading:
+        plan = api.toolshelf_plan()
+        if not plan:
+            messagebox.showinfo("无可执行项", "当前没有低风险优化动作。")
             return
-        self._render()
 
-    # ---------------------------------------------------------------- IP 动作
-    def apply_ip(self):
-        if self._busy:
-            messagebox.showinfo("请稍候", "上一个动作还在执行中。")
+        names = []
+        for aid in plan:
+            act = api.tool_action_by_id(aid) or api.action_by_id(aid) or {}
+            names.append(act.get("name") or aid)
+        body = "将依次执行 {} 个低风险优化：\n\n".format(len(names))
+        body += "\n".join("· " + n for n in names)
+        body += "\n\n确认开始？"
+        if not messagebox.askokcancel("一键优化计划", body, icon="info"):
+            return
+
+        self._plan_running = True
+        q: "queue.Queue" = queue.Queue()
+
+        def _seq():
+            for aid, name in zip(plan, names):
+                q.put(("log", "优化计划 → 开始：{}".format(name)))
+                done = threading.Event()
+
+                def _ok(_res, ev=done):
+                    self._busy = False
+                    ev.set()
+
+                def _bad(exc, ev=done, n=name):
+                    self._busy = False
+                    q.put(("log", "优化计划 → 异常（{}）：{}".format(n, exc)))
+                    ev.set()
+
+                self._busy = True
+                api.execute_tool(aid, _ok, _bad, self)
+                done.wait(timeout=180)
+                self._busy = False
+
+            q.put(("log", "优化计划 → 全部完成"))
+            q.put(("done", None))
+
+        threading.Thread(target=_seq, daemon=True).start()
+
+        # 主线程轮询队列，绝不在子线程里碰 Tk
+        def _poll():
+            try:
+                while True:
+                    kind, payload = q.get_nowait()
+                    if kind == "log":
+                        self._append_log(payload)
+                        self._paint_log()
+                    elif kind == "done":
+                        self._plan_running = False
+                        self.reload()
+                        return
+            except queue.Empty:
+                pass
+            self.after(200, _poll)
+
+        self.after(200, _poll)
+
+    # ---------------------------------------------------------------- 日志
+    def _render_log(self, parent):
+        c = self.c
+        box = tk.Frame(parent, bg=c["card"], highlightbackground=c["border"],
+                       highlightthickness=1)
+        box.pack(fill="x", pady=(SP["md"], 0))
+        head = tk.Frame(box, bg=c["card"])
+        head.pack(fill="x", padx=SP["md"], pady=(SP["sm"], 2))
+        tk.Label(head, text="执行记录", bg=c["card"], fg=c["text_secondary"],
+                 font=ui_font(9, "bold")).pack(side="left")
+        tk.Label(head, text="（最近 8 条）", bg=c["card"], fg=c["text_muted"],
+                 font=ui_font(8)).pack(side="left", padx=(6, 0))
+        self._log_box = tk.Frame(box, bg=c["card"])
+        self._log_box.pack(fill="x", padx=SP["md"], pady=(0, SP["sm"]))
+        self._paint_log()
+
+    def _paint_log(self):
+        if self._log_box is None:
             return
         try:
-            plan = api.build_ip_plan(self.adapter_var.get(), self.ip_var.get(),
-                                     self.mask_var.get(), self.gw_var.get(),
-                                     self.dns_var.get())
-        except ValueError as exc:
-            messagebox.showerror("参数不合法", str(exc))
+            if not self._log_box.winfo_exists():
+                return
+        except tk.TclError:
             return
+        c = self.c
+        for w in self._log_box.winfo_children():
+            w.destroy()
+        if not self.logs:
+            tk.Label(self._log_box, text="（还没有执行过任何动作）", bg=c["card"],
+                     fg=c["text_muted"], font=ui_font(8)).pack(anchor="w")
+            return
+        for line in self.logs[:8]:
+            tk.Label(self._log_box, text=line, bg=c["card"], fg=c["text_secondary"],
+                     font=mono_font(8), justify="left", anchor="w",
+                     wraplength=760).pack(fill="x")
 
-        msg = ("网卡：{}\nIP：{}/{}\n网关：{}\nDNS：{}\n\n"
-               "执行时会先删除该网卡的现有 IPv4 地址与默认路由，再写入新配置，"
-               "期间当前网络会短暂中断。").format(
-            plan["adapter"], plan["ip"], plan["prefix_len"],
-            plan["gateway"] or "（不设置）",
-            ", ".join(plan["dns"]) or "（不修改）")
-        if not messagebox.askokcancel("确认修改 IP", msg + "\n\n确认执行？", icon="warning"):
-            return
-
-        self._busy = True
-        self._append_log("提交 IP 变更：{} → {}/{}".format(plan["adapter"], plan["ip"], plan["prefix_len"]))
-        self._paint_log()
-        api.execute_payload_tool("apply_static_ip", {
-            "adapter": plan["adapter"], "ip": plan["ip"], "mask": plan["mask"],
-            "gateway": plan["gateway"], "dns": ", ".join(plan["dns"]),
-        }, self._on_action_done, self._on_action_error, self)
-
-    def restore_dhcp(self):
-        if self._busy:
-            messagebox.showinfo("请稍候", "上一个动作还在执行中。")
-            return
-        adapter = self.adapter_var.get().strip()
-        if not adapter:
-            messagebox.showerror("缺少参数", "请先选择网卡。")
-            return
-        if not messagebox.askokcancel(
-                "确认恢复 DHCP",
-                "网卡：{}\n\n将把该网卡改回自动获取 IP，并重置 DNS 为自动。\n确认执行？".format(adapter),
-                icon="warning"):
-            return
-        self._busy = True
-        self._append_log("提交 DHCP 恢复：{}".format(adapter))
-        self._paint_log()
-        api.execute_payload_tool("restore_dhcp", {"adapter": adapter},
-                                 self._on_action_done, self._on_action_error, self)
+    def _append_log(self, text: str):
+        import datetime
+        stamp = datetime.datetime.now().strftime("%H:%M:%S")
+        self.logs.insert(0, "[{}] {}".format(stamp, text))
+        del self.logs[24:]
 
     # ---------------------------------------------------------------- 面板
     def open_panel(self, key: str):

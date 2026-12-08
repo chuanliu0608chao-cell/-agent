@@ -178,7 +178,8 @@ class SettingsPage(Page):
 
         row = tk.Frame(inner, bg=c["card"])
         row.pack(fill="x")
-        for key, label, desc in [("midnight", "深蓝灰（默认）", "深蓝底 + 蓝色主操作色"),
+        for key, label, desc in [("obsidian", "曜石黑（默认）", "近黑中性底 + 靛紫主色"),
+                                 ("midnight", "深蓝灰", "深蓝底 + 蓝色主操作色"),
                                  ("graphite", "石墨高对比", "中性灰，适合投屏")]:
             self._theme_card(row, key, label, desc)
 

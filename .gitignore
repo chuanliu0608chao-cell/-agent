@@ -25,3 +25,9 @@ redesign/
 # ---- 运行时产物 ----
 *.tmp
 *.bak
+build_out.txt
+
+# ---- 工具本地状态（非项目源码）----
+.codeartsdoer/
+.security/
+_tmp_psrt/

@@ -32,13 +32,13 @@ class NavItem(tk.Canvas):
         self.delete("all")
         c = self.c
         if self._selected:
-            round_rect(self, 6, 2, self._cw - 6, self._ch - 2, 8,
+            round_rect(self, 4, 2, self._cw - 4, self._ch - 2, 8,
                        fill=c["primary_soft"], outline="")
-            self.create_rectangle(0, 10, 3, self._ch - 10, fill=c["primary"], outline="")
+            self.create_rectangle(0, 8, 3, self._ch - 8, fill=c["primary"], outline="")
             fg = c["text"]
             icon_fg = c["primary"]
         elif self._chover:
-            round_rect(self, 6, 2, self._cw - 6, self._ch - 2, 8,
+            round_rect(self, 4, 2, self._cw - 4, self._ch - 2, 8,
                        fill=c["card_hover"], outline="")
             fg = c["text"]
             icon_fg = c["text_secondary"]
@@ -46,8 +46,8 @@ class NavItem(tk.Canvas):
             fg = c["text_secondary"]
             icon_fg = c["text_muted"]
 
-        draw_icon(self, self.icon, 26, self._ch / 2, 16, icon_fg, 1.5)
-        self.create_text(46, self._ch / 2, text=self.label, anchor="w", fill=fg,
+        draw_icon(self, self.icon, 24, self._ch / 2, 15, icon_fg, 1.5)
+        self.create_text(42, self._ch / 2, text=self.label, anchor="w", fill=fg,
                          font=ui_font(10, "bold" if self._selected else "normal"))
         if self._badge is not None:
             self.create_text(self._cw - 20, self._ch / 2, text=str(self._badge), anchor="e",
