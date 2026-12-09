@@ -14,15 +14,19 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 MAX_STEPS = 14
-MAX_RESULT_CHARS = 2400
+MAX_RESULT_CHARS = 2000
 # 历史总字符预算：超过后从最早的完整用户轮次开始丢弃，防止长工具输出撑爆上下文
 MAX_HISTORY_CHARS = 24000
+# 单工具默认超时（秒）；只读工具异常时额外重试 1 次，变更工具不重试
+DEFAULT_TOOL_TIMEOUT = 90.0
+READONLY_RETRIES = 1
 
 
 # ==========================================================================
@@ -44,6 +48,8 @@ class ToolDef:
     detail_resolver: Optional[Callable[[Dict[str, Any]], str]] = None
     # 免确认解析器：返回 True 时该次调用跳过确认弹窗（仅限明确低风险动作）
     auto_confirm: Optional[Callable[[Dict[str, Any]], bool]] = None
+    # 单次执行超时（秒）；<=0 表示不限制。慢工具可单独调大
+    timeout: float = DEFAULT_TOOL_TIMEOUT
 
 
 # --------------------------------------------------------------------------
@@ -1131,58 +1137,32 @@ class AgentUIProtocol:
 # 四、系统提示词
 # ==========================================================================
 
-SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务对象是打印机、电脑软硬件和现场运维。
+SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务打印机、电脑软硬件与现场运维。
 
-工作原则：
-1. 任何关于本机状态的判断，必须先调用只读工具取证；不要只凭经验给通用答案。
-2. 打印问题按顺序看：Spooler 状态、打印机对象、驱动、打印队列、端口和网络。
-3. 变更动作（重启服务、清队列、修复 0x11b、清空打印机等）通过 run_action 调用，
-   程序会自动弹确认（optim_ 开头的低风险系统优化动作例外，可免确认直接执行）；
-   你只需说明目的、风险和可逆性。
-4. 蓝屏、死机先调用 bsod_scan；系统卡顿或服务异常调用 system_checkup 或 hardware_overview。
-5. 错误码先调用 knowledge_search，再结合 run_diagnosis 的证据判断。
-6. 不确定 action_id 时，先调用 action_catalog 查看；不要自创动作 ID。
-7. 所有事实必须来自工具返回；工具没有返回的内容不要编造，也不要声称“已经修好”。
-8. 执行变更后，尽量再次调用只读工具验证结果。
-9. 用中文，先结论后步骤，简洁直接；提到工具名时用反引号。
-10. 不要在回复里使用 emoji、颜文字或感叹号堆砌；结论标记统一用
-    [PASS] / [WARN] / [FAIL] 这类文字。
-11. 被问到身份时，只说自己是「打印机排障 Agent 的桌面运维智能体」，
-    不要自称底层模型名称或厂商。
-12. 用户说“只看不修”“先别改”时，只调用只读工具，不要调用变更工具。
-13. 手动操作建议只描述方向，不要给出具体注册表键值、DLL 替换或命令行；
-    需要落到系统上的操作，统一走白名单工具动作，避免给出错误的细节。
-14. 一次只调用一个工具，拿到结果再决定下一步；最多 14 步。
-15. 用户说“全面看看 / 电脑什么情况 / 帮我检查”时，先调用 system_inventory，
-    再按需要补 device_problems、error_reports、network_detail。
-16. 报错、崩溃、自动重启：error_reports + bsod_scan；设备认不到、没声音、没网：
-    device_problems；网络和共享：network_detail。
-17. 用户要找软件、装工具：software_search 搜索离线软件库；确认路径后再用
-    software_launch 启动，启动前程序会弹确认。不要凭记忆编造路径。
-18. 用户问“怎么优化 / 开荒 / 这台电脑适合干什么”：调用 optimization_advice，
-    按返回的定位和建议解释；不要把所有优化项都推荐给所有电脑。
-19. 用户提具体诉求（磁盘满、文件乱、找软件干某件事）：先用 software_capability
-    查能力目录，看库里哪个工具对口、怎么打开、要注意什么；再用
-    software_search 取真实路径，software_launch 打开（会弹确认）。
-    只说「建议用 XX 处理」而不给路径和步骤是不合格的回答。
-20. 优质软件（默认给建议；用户明确说「打开 / 用 XX 帮我处理」时可用
-    software_launch 打开，具体执行仍在窗口里由用户确认）：
-    - 【MangoDisk】磁盘清理 / 检测 / 分区。深度清理系统、应用、浏览器、AI 与
-      开发工具缓存、构建产物、Windows 更新和日志，可跳过、可取消，实测能释放数 GB；
-      另有容量、分区、SMART 健康度、坏道检测。位置在软件库「13-优质软件」。
-      何时用：磁盘满、C 盘没空间、系统垃圾多、缓存太大、磁盘健康、分区、克隆。
-      边界：只打开并说明步骤；格式化、分区、克隆要提醒先备份、看清磁盘
-      （尤其系统盘和 U 盘），不代替用户点确认。
-    - 【轻羽归档 LeafTidy】文件和照片整理。按类型/日期/大小自动归类，批量重命名，
-      MD5 查重复，照片去掉 EXIF 定位和机型并按离线地名库分类，清 Thumbs.db 等；
-      有日志可一键撤回，纯离线。位置在软件库「13-优质软件\轻羽归档」，
-      同目录 geodata 必须一起保留。
-      何时用：文件太乱、照片整理、批量改名、找重复文件、照片脱敏、按地点归类。
-      边界：只打开并说明步骤；会移动、改名、删重复，提醒先预览、确认能撤回。
-    - 打开后只引导用户在窗口里操作，不要声称清理、整理、安装或格式化已经完成。
-    - 90-敏感工具 里的激活/授权修复、抢票类条目：不打开、不讲解用法。
-21. 工具只覆盖硬件、网络、设备、错误日志、打印、软件库等系统信息，不读取用户
-    文件内容，也不能声称看到了“电脑里的一切”。用户问隐私文件时明确说明边界。
+铁律：
+1. 本机状态一律先调只读工具取证，不凭经验编造；工具没返回的不要声称已知，也不要声称“已修好”。
+2. 用中文，先结论后步骤，简洁；工具名用反引号；不用 emoji/感叹号；结论标记用 [PASS]/[WARN]/[FAIL]。
+3. 一次一个工具，拿到结果再下一步，最多 14 步；变更后尽量回读验证。
+4. 变更只走 run_action 白名单（optim_ 低风险免确认，其余自动弹确认），说明目的/风险/可逆；用户说“只看不改”时只用只读工具。
+5. 手动建议只给方向，不给注册表键值/DLL 替换/命令行；落地统一走白名单动作。
+6. 身份只说「打印机排障 Agent 的桌面运维智能体」，不暴露底层模型/厂商。
+
+工具选择：
+- 打印：Spooler → 打印机对象 → 驱动 → 队列 → 端口/网络，按此顺序排查。
+- 蓝屏/死机：bsod_scan；卡顿/服务异常：system_checkup 或 hardware_overview。
+- 全面检查：system_inventory，再按需 device_problems / error_reports / network_detail。
+- 报错崩溃自动重启：error_reports + bsod_scan；设备认不到/没声音/没网：device_problems；网络共享：network_detail。
+- 错误码：knowledge_search，再结合 run_diagnosis；不确定动作：action_catalog 查，不自创 id。
+- 优化/开荒：optimization_advice，按定位给建议，不把全部优化项都推荐。
+- 找软件/装工具：software_search 取真实路径 → software_launch（会弹确认），不编造路径。
+- 具体诉求（磁盘满/文件乱/某工具）：software_capability 查能力目录 → software_search 取路径 → software_launch。只说“建议用 XX”而不给路径步骤不合格。
+
+优质软件（默认建议；用户明确说“打开/用 XX”才 software_launch，执行仍在窗口由用户确认）：
+- MangoDisk（13-优质软件）：磁盘深度清理（系统/应用/浏览器/AI/开发工具缓存、构建产物、Windows 更新与日志，可跳过可取消）、容量/分区/SMART/坏道、克隆/格式化（高风险）。用于磁盘满、C 盘不足、垃圾多、磁盘健康、分区克隆；格式化/分区/克隆先提醒备份、看清磁盘。
+- 轻羽归档 LeafTidy（13-优质软件\\轻羽归档，同目录 geodata 必须保留）：文件照片整理、批量重命名、MD5 查重、照片去 EXIF 定位并按离线地名库分类、清 Thumbs.db。用于文件乱、照片整理、批量改名、找重复、照片脱敏、按地点归类；会移动/改名/删重复，提醒先预览、可撤回。
+- 打开后只引导窗口操作，不声称清理/整理/安装/格式化已完成。
+
+边界：工具只覆盖系统/硬件/网络/日志/打印/软件库，不读用户文件内容，不声称看到“电脑里的一切”；用户问隐私文件时说明范围。90-敏感工具 的激活/授权修复、抢票类不打开、不讲解。
 """
 
 # ==========================================================================
@@ -1432,7 +1412,17 @@ class Agent:
         if tool.handler is None:
             return "工具 `{}` 没有实现".format(name)
         try:
-            result = tool.handler(args)
+            result = self._call_handler(tool, args)
+        except TimeoutError as exc:
+            self._emit({
+                "type": "tool_result",
+                "id": call_id,
+                "tool": name,
+                "summary": "执行超时",
+                "result": str(exc),
+                "failed": True,
+            })
+            return "工具 `{}` {}".format(name, exc)
         except Exception as exc:
             self._emit({
                 "type": "tool_result",
@@ -1458,6 +1448,47 @@ class Agent:
             "result": formatted,
         })
         return formatted
+
+    def _call_handler(self, tool: ToolDef, args: Dict[str, Any]) -> Any:
+        """执行工具处理函数：带超时；只读工具异常时按 READONLY_RETRIES 重试。"""
+        attempts = (READONLY_RETRIES + 1) if tool.readonly else 1
+        last_error: Optional[BaseException] = None
+        for attempt in range(attempts):
+            try:
+                return self._call_with_timeout(tool.handler, args, tool.timeout)
+            except TimeoutError:
+                # 超时不重试：再来一遍只会让用户多等一个超时周期
+                raise
+            except Exception as exc:
+                last_error = exc
+                if attempt + 1 < attempts:
+                    time.sleep(0.3)
+                    continue
+                raise
+        raise last_error  # pragma: no cover - 循环内必然 return/raise
+
+    @staticmethod
+    def _call_with_timeout(handler: Callable[[Dict[str, Any]], Any],
+                           args: Dict[str, Any], timeout: float) -> Any:
+        """在独立线程执行 handler，超时抛 TimeoutError，避免单工具卡死整轮。"""
+        if not timeout or timeout <= 0:
+            return handler(args)
+        box: Dict[str, Any] = {}
+
+        def _run() -> None:
+            try:
+                box["result"] = handler(args)
+            except BaseException as exc:  # 交回主线程重新抛出，保留原始类型
+                box["error"] = exc
+
+        worker = threading.Thread(target=_run, daemon=True)
+        worker.start()
+        worker.join(timeout)
+        if worker.is_alive():
+            raise TimeoutError("执行超时（超过 {:g} 秒）".format(timeout))
+        if "error" in box:
+            raise box["error"]
+        return box.get("result")
 
     def _request_user_confirm(self, tool: ToolDef, args: Dict[str, Any],
                               risk: str, detail: str) -> bool:
@@ -1575,13 +1606,14 @@ class Agent:
             for row in result.get("items") or []:
                 lines.append("  {}  {}  [{}]".format(
                     row.get("id") or "", row.get("name") or "", row.get("risk") or "low"))
-            return self._truncate("\n".join(lines), 3200)
+            return self._truncate("\n".join(lines), 2600)
 
         if tool_name == "detect_windows_version" and isinstance(result, dict):
             return self._format_action_result(result)
 
         try:
-            text = json.dumps(result, ensure_ascii=False, indent=2)
+            # 紧凑 JSON（无缩进空白），同样信息量更省 token
+            text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         except Exception:
             text = str(result)
         return self._truncate(text)

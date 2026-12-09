@@ -121,3 +121,59 @@ def test_readonly_tool_result_cached_within_turn(monkeypatch):
     second = agent._execute_tool_call({"id": "2", "function": {"name": "_t_read", "arguments": "{}"}})
     assert first == second
     assert calls["read"] == 1
+
+
+def test_tool_timeout_raises_timeout_error():
+    import time as _time
+
+    import ai.agent as mod
+
+    slow = mod.ToolDef(name="_slow", description="d", parameters={}, readonly=True,
+                       handler=lambda a: (_time.sleep(2), {"ok": 1})[1], timeout=0.2)
+    agent = Agent(engine=None)
+    import pytest
+    with pytest.raises(TimeoutError):
+        agent._call_handler(slow, {})
+
+
+def test_readonly_retries_once_but_mutating_does_not():
+    import ai.agent as mod
+
+    agent = Agent(engine=None)
+    state = {"n": 0}
+
+    def flaky(_args):
+        state["n"] += 1
+        if state["n"] < 2:
+            raise RuntimeError("boom")
+        return {"ok": True}
+
+    ro = mod.ToolDef(name="_flaky", description="d", parameters={}, readonly=True, handler=flaky)
+    assert agent._call_handler(ro, {})["ok"] is True
+    assert state["n"] == 2
+
+    calls = {"n": 0}
+
+    def bad(_args):
+        calls["n"] += 1
+        raise RuntimeError("x")
+
+    rw = mod.ToolDef(name="_bad", description="d", parameters={}, readonly=False, handler=bad)
+    try:
+        agent._call_handler(rw, {})
+    except RuntimeError:
+        pass
+    assert calls["n"] == 1
+
+
+def test_system_prompt_stays_compact():
+    from ai.agent import SYSTEM_PROMPT
+    # 精简后应明显小于旧版（旧版约 1900+ 字符），防止后续又膨胀
+    assert len(SYSTEM_PROMPT) < 1700
+
+
+def test_fallback_tool_result_is_compact_json():
+    agent = Agent(engine=None)
+    text = agent._format_tool_result("unknown_tool", {"a": 1, "b": [1, 2, 3]})
+    assert "\n" not in text
+    assert " " not in text
