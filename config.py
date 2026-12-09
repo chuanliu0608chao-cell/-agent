@@ -19,7 +19,7 @@ DEFAULT_CONFIG = {
     "ui": {"theme": "dark", "auto_start_diagnosis": False},
     "role": "unknown",
     # U 盘软件仓库：只建索引、不复制文件
-    "software_repo": {"root": r"F:\05-软件工具\收藏软件库"},
+    "software_repo": {"root": r"F:\收藏软件库"},
 }
 
 

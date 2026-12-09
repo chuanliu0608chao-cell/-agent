@@ -384,7 +384,7 @@ class ToolboxPage(Page):
         if not data.get("exists"):
             self._empty(parent, "找不到软件仓库",
                         (data.get("error") or "") +
-                        "\n\n默认目录：F:\\05-软件工具\\收藏软件库。"
+                        "\n\n默认目录：F:\\收藏软件库。"
                         "请在系统设置里修改 software_repo.root，或插好 U 盘后点「刷新」。")
             return
 

@@ -158,6 +158,12 @@ def _software_repo_list(args):
                              limit=int(args.get("limit", 20)))
 
 
+def _software_capability(args):
+    from core.software_repo import agent_catalog
+    return agent_catalog(query=args.get("query", ""),
+                         limit=int(args.get("limit", 12)))
+
+
 def _vendor_cleanup_list(_args):
     from core.cleanup import list_profiles
     rows = list_profiles()
@@ -171,6 +177,7 @@ def _vendor_cleanup_scan(args):
 
 def _software_install(args):
     from core.software_repo import resolve, launch
+    from core.software_capabilities import launch_block_reason
     query = args.get("name") or args.get("path") or ""
     item, candidates = resolve(query)
     if not item:
@@ -180,6 +187,9 @@ def _software_install(args):
                 lines.append("  - {} [{}] {}".format(c.get("name"), c.get("category"), c.get("path")))
             return "\n".join(lines)
         return "❌ 软件仓库里没有找到：{}".format(query)
+    reason = launch_block_reason(item.get("path", ""))
+    if reason:
+        return reason
     return launch(item.get("path", ""), silent=bool(args.get("silent", False)))
 
 
@@ -386,6 +396,19 @@ READONLY_TOOLS: List[ToolDef] = [
         readonly=True,
         _handler=lambda a: _software_repo_list({"query": a.get("query", ""),
                                                 "limit": a.get("limit", 20)}),
+    ),
+    ToolDef(
+        name="software_capability",
+        description="查询收藏软件库的「能力目录」：按用户诉求（整理照片、磁盘清理、远程协助、解压、找文件等）列出对应工具、怎么打开、怎么做、注意什么（只读）。找到后再用 software_install 打开。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "用户诉求或工具名，如 '整理照片'、'磁盘清理'、'MangoDisk'、'leaf-tidy'"},
+                "limit": {"type": "integer", "description": "最多返回多少条，默认 12"},
+            },
+        },
+        readonly=True,
+        _handler=_software_capability,
     ),
     ToolDef(
         name="vendor_cleanup_list",
@@ -719,21 +742,24 @@ SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，专注解决打印机�
 软件仓库与安全软件清理（v3.4）：
 - 装软件：先 software_search / software_repo_list 确认条目，再调 software_install；
   安装向导需要用户自己点完，不要承诺"已装好"。
+- 用户说「打开 XX / 用 XX 帮我处理 / 我想用 XX 整理」这类明确诉求时：
+  先 software_capability 查它的能力与打开方式，再 software_search 确认路径，
+  然后 software_install 打开它（打开 = 启动程序，具体执行仍在窗口里由用户确认）。
 - 卸载安全软件：用户说"把 360 彻底删干净"时，先 vendor_cleanup_scan 报告残留，
   建议先运行官方卸载工具，最后才调用 vendor_cleanup（高风险，会自动备份启动项 + 建快照），
   并提醒用户重启后复查。
 
-优质软件（只给建议，不代为操作）：
+优质软件（默认给建议；用户明确说「打开」时可用 software_install 打开，不代替在窗口里点执行）：
 - 【优质软件】MangoDisk
   · 位置：`F:\\收藏软件库\\13-优质软件\\MangoDisk-2.1.2-windows.exe`（单文件绿色版，无命令行；原目录仍在 `F:\\收藏软件库\\03-电脑运维\\磁盘数据\\MangoDisk\\`）。
   · 能力：① 深度清理——扫描并清理系统缓存、应用缓存、浏览器数据、AI 工具/模型缓存、开发工具缓存、容器缓存、项目构建产物，含 Windows 更新清理、Windows 日志、Internet 临时文件、传递优化文件、回收站；带「低风险」标注、部分内容可跳过、可随时取消清理，实测可释放数 GB。② 磁盘检测——容量/分区信息、健康度（SMART）、坏道检测。③ 磁盘操作——克隆、格式化、分区调整（写操作，高风险）。
   · 何时建议：用户问「磁盘满了 / C 盘没空间 / 怎么清理系统垃圾 / 浏览器或开发工具缓存太大 / 磁盘健康 / 分区 / 克隆」等更适合交给专用 GUI 工具的问题时，明确回答「建议用 MangoDisk 的『深度清理』/『磁盘检测』处理」，并给出路径与步骤（打开 → 深度清理 → 重新扫描 → 勾选要清理项 → 清理；不想删的取消勾选）。
-  · 边界：你只给建议——不启动它、不调用任何 launch 工具、不代替用户在 GUI 里点确认、不声称「已清理」；分区/格式化/克隆必须提醒先备份、选对磁盘（尤其 U 盘与系统盘）。
+  · 边界：默认只给建议；用户明确说「打开 MangoDisk」时可用 software_install 打开它。不代替用户在窗口里点确认、不声称「已清理」；分区/格式化/克隆必须提醒先备份、选对磁盘（尤其 U 盘与系统盘）。
 - 【优质软件】轻羽归档（LeafTidy）
-  · 位置：`D:\\Software\\Portable\\轻羽归档\\leaf-tidy.exe`（绿色版，同目录 `geodata\\CN.txt` 是离线地名库；MIT 开源、纯离线，文件不上传）。
+  · 位置：`F:\\收藏软件库\\13-优质软件\\轻羽归档\\leaf-tidy.exe`（已从 `D:\\Software\\Portable\\轻羽归档\\` 复制过来；同目录 `geodata\\CN.txt` 是离线地名库，必须一起保留；MIT 开源、纯离线，文件不上传）。
   · 能力：① 文件自动归类——按文件类型/创建日期/大小把照片、文档、视频归到目标文件夹。② 批量重命名——用日期、原文件名、序列号占位符一次改几百个文件。③ 重复文件清理——按 MD5 内容哈希比对，改了名也能认出。④ 照片工具箱——去除 EXIF GPS/相机型号等元数据做脱敏，并按离线地名库把照片按地理位置分类。⑤ 系统垃圾清理——Thumbs.db、.DS_Store、desktop.ini。⑥ 所有改动有日志且支持一键撤回；还能连 NAS SMB 共享目录来整理。
   · 何时建议：用户问「文件太乱 / 照片怎么整理 / 批量改名 / 找重复文件 / 照片脱敏 / 按地点整理照片 / 清理 Thumbs.db」时，明确回答「建议用轻羽归档（LeafTidy）处理」，并给出流程（添加文件夹 → 选功能 → 配规则 → 预览确认 → 执行 → 不满意可撤回）。
-  · 边界：同 MangoDisk——只建议、不启动、不代点确认；批量改名/移动/删除前提醒先预览、确认可撤回。
+  · 边界：默认只给建议；用户明确说「打开轻羽归档 / 用轻羽处理」时可用 software_install 打开它（name 填 轻羽归档）。不代替在窗口里点执行；批量改名/移动/删除前提醒先预览、确认可撤回。
 """
 
 

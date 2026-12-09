@@ -3,7 +3,7 @@
 
 用户的 U 盘结构：
 
-    F:\\05-软件工具\\收藏软件库\\
+    F:\\收藏软件库\\
         01-系统安装\\...
         02-打印扫描\\...
         ...
@@ -68,7 +68,7 @@ def repo_root() -> str:
             return root
     except Exception:
         pass
-    return r"F:\05-软件工具\收藏软件库"
+    return r"F:\收藏软件库"
 
 
 def set_repo_root(path: str) -> None:
@@ -108,6 +108,15 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
         item["kind"] = "file"
         item["icon"] = "file"
     return item
+
+
+def _annotated(item: Dict[str, Any]) -> Dict[str, Any]:
+    """给条目补上能力目录里的「能干什么/怎么打开/注意什么」。"""
+    try:
+        from core.software_capabilities import annotate
+        return annotate(item)
+    except Exception:
+        return item
 
 
 def _find_main_exe(directory: str, max_depth: int = 2) -> Optional[str]:
@@ -161,7 +170,7 @@ def _scan_category(path: str, category: str) -> List[Dict[str, Any]]:
                 "size": st.st_size,
                 "mtime": int(st.st_mtime),
             }
-            items.append(_classify(item))
+            items.append(_annotated(_classify(item)))
     return items
 
 
@@ -314,6 +323,13 @@ def launch(path: str, silent: bool = False) -> Dict[str, Any]:
     """启动安装包 / 绿色程序 / 打开目录。返回 {ok, message}。"""
     if not path:
         return {"ok": False, "message": "路径为空"}
+    try:
+        from core.software_capabilities import launch_block_reason
+        reason = launch_block_reason(path)
+        if reason:
+            return {"ok": False, "message": reason}
+    except Exception:
+        pass
     kind = _kind_of(path)
 
     if kind == "archive":
@@ -397,4 +413,16 @@ def summary_for_agent(query: str = "", category: str = "", limit: int = 20) -> s
         lines.append("· {} [{}] {}".format(
             it.get("name", "?"), it.get("category", ""), it.get("kind", "")))
         lines.append("    {}".format(it.get("path", "")))
+        ability = it.get("ability") or ""
+        if ability:
+            lines.append("    能力：{}".format(ability))
+            invoke = it.get("invoke") or ""
+            if invoke:
+                lines.append("    打开：{}".format(invoke))
     return "\n".join(lines)
+
+
+def agent_catalog(query: str = "", limit: int = 12) -> str:
+    """按用户诉求返回「能力目录 + 实时路径」，给智能体看。"""
+    from core.software_capabilities import guide_text
+    return guide_text(query=query, items=all_items(), limit=limit)
