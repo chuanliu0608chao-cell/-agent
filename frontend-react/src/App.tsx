@@ -1,19 +1,13 @@
 import { useEffect, useState } from 'react'
-import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { HashRouter, useNavigate } from 'react-router-dom'
 import { Download, X } from 'lucide-react'
 import { Sidebar } from './layout/Sidebar'
 import { TopBar } from './layout/TopBar'
 import { ContextPanel } from './layout/ContextPanel'
 import { CommandPalette } from './layout/CommandPalette'
 import { DynamicIsland } from './layout/DynamicIsland'
+import { KeepAliveRoutes } from './layout/KeepAliveRoutes'
 import * as api from './lib/api'
-import { AgentView } from './views/AgentView'
-import { WorkspaceView } from './views/WorkspaceView'
-import { SystemView } from './views/SystemView'
-import { SoftwareView } from './views/SoftwareView'
-import { ToolboxView } from './views/ToolboxView'
-import { CapabilitiesView } from './views/CapabilitiesView'
-import { SettingsView } from './views/SettingsView'
 import { useAppStore } from './store/app'
 
 function UpdateBanner() {
@@ -61,17 +55,7 @@ function Shell() {
         <TopBar />
         <div className="relative flex min-h-0 flex-1">
           <main className="min-w-0 flex-1 overflow-hidden">
-            <Routes>
-              <Route path="/" element={<AgentView />} />
-              <Route path="/workspace" element={<WorkspaceView />} />
-              <Route path="/system" element={<SystemView />} />
-              <Route path="/software" element={<SoftwareView />} />
-              <Route path="/toolbox" element={<ToolboxView />} />
-              <Route path="/capabilities" element={<Navigate to="/capabilities/diagnose" replace />} />
-              <Route path="/capabilities/:tab" element={<CapabilitiesView />} />
-              <Route path="/settings" element={<SettingsView />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <KeepAliveRoutes />
           </main>
           <ContextPanel />
         </div>

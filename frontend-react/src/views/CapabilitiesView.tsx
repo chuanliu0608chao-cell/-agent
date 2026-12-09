@@ -1,5 +1,7 @@
+import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Tabs } from '../components/ui'
+import { cn } from '../lib/utils'
 import { DiagnoseTab } from './capabilities/DiagnoseTab'
 import { RepairTab } from './capabilities/RepairTab'
 import { PrintTab } from './capabilities/PrintTab'
@@ -24,28 +26,42 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]['value']
 
+// 每个标签首次进入后保活，切换只隐藏不卸载
+const TAB_VIEWS: Record<TabKey, () => ReactNode> = {
+  diagnose: () => <DiagnoseTab />,
+  repair: () => <RepairTab />,
+  print: () => <PrintTab />,
+  drivers: () => <DriversTab />,
+  scan: () => <ScanTab />,
+  share: () => <ShareTab />,
+  remote: () => <RemoteTab />,
+  knowledge: () => <KnowledgeTab />,
+  snapshots: () => <SnapshotsTab />,
+}
+
 export function CapabilitiesView() {
   const params = useParams()
   const navigate = useNavigate()
   const current = (TABS.some((item) => item.value === params.tab) ? params.tab : 'diagnose') as TabKey
+  const [visited, setVisited] = useState<TabKey[]>([current])
+
+  useEffect(() => {
+    setVisited((prev) => (prev.includes(current) ? prev : [...prev, current]))
+  }, [current])
+
+  const keys = visited.includes(current) ? visited : [...visited, current]
 
   return (
     <div className="flex h-full flex-col">
       <div className="shrink-0 border-b border-line bg-panel/40 px-5 py-3">
         <Tabs value={current} items={TABS.map((item) => ({ ...item }))} onChange={(value) => navigate(`/capabilities/${value}`)} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-6xl px-5 py-5">
-          {current === 'diagnose' ? <DiagnoseTab /> : null}
-          {current === 'repair' ? <RepairTab /> : null}
-          {current === 'print' ? <PrintTab /> : null}
-          {current === 'drivers' ? <DriversTab /> : null}
-          {current === 'scan' ? <ScanTab /> : null}
-          {current === 'share' ? <ShareTab /> : null}
-          {current === 'remote' ? <RemoteTab /> : null}
-          {current === 'knowledge' ? <KnowledgeTab /> : null}
-          {current === 'snapshots' ? <SnapshotsTab /> : null}
-        </div>
+      <div className="min-h-0 flex-1">
+        {keys.map((key) => (
+          <div key={key} className={cn('h-full overflow-y-auto', key === current ? 'block' : 'hidden')}>
+            <div className="mx-auto w-full max-w-6xl px-5 py-5">{TAB_VIEWS[key]()}</div>
+          </div>
+        ))}
       </div>
     </div>
   )
