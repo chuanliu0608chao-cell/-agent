@@ -29,8 +29,8 @@ export function Sidebar() {
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen)
   const [today] = useState(() => new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }))
 
-  const core = useMemo(() => NAV.filter((item) => item.group === 'core'), [])
-  const caps = useMemo(() => NAV.filter((item) => item.group === 'capability'), [])
+  const core = useMemo(() => NAV.filter((item) => item.group === 'core' && item.to !== '/settings'), [])
+  const settings = useMemo(() => NAV.find((item) => item.to === '/settings'), [])
 
   useEffect(() => {
     setSidebarOpen(false)
@@ -53,7 +53,7 @@ export function Sidebar() {
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-[264px] shrink-0 flex-col border-r border-line bg-panel/95 backdrop-blur-xl transition-transform lg:static lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 flex w-[236px] shrink-0 flex-col border-r border-line bg-panel/95 backdrop-blur-xl transition-transform lg:static lg:translate-x-0',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
@@ -92,13 +92,6 @@ export function Sidebar() {
             ))}
           </div>
 
-          <div className="mt-5 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">能力</div>
-          <div className="space-y-0.5">
-            {caps.map((item) => (
-              <SideLink key={item.to} item={item} />
-            ))}
-          </div>
-
           {sessions.length ? (
             <>
               <div className="mt-5 flex items-center justify-between px-2 pb-1">
@@ -129,6 +122,12 @@ export function Sidebar() {
           ) : null}
         </nav>
 
+        {settings ? (
+          <div className="px-3 pb-1">
+            <SideLink item={settings} />
+          </div>
+        ) : null}
+
         <div className="flex items-center gap-2 border-t border-line px-4 py-3">
           <span className={cn('grid h-7 w-7 place-items-center rounded-lg', ready ? 'bg-ok/10 text-ok' : 'bg-bad/10 text-bad')}>
             {ready ? <Wifi size={14} /> : <WifiOff size={14} />}
@@ -154,7 +153,7 @@ function SideLink({ item }: { item: (typeof NAV)[number] }) {
       end={item.to === '/'}
       className={({ isActive }) =>
         cn(
-          'group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors',
+          'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors',
           isActive ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-line/40 hover:text-ink',
         )
       }
