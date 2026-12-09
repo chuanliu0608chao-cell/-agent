@@ -61,30 +61,33 @@ def _payload_dir() -> Path:
 
 def _version_key(value: str) -> tuple:
     match = _VERSION_RE.match(str(value))
-    return tuple(int(x) for x in match.groups()) if match else (-1,)
+    return tuple(int(x) for x in match.groups()) if match else (-1, -1, -1)
 
 
 def _runtime_dir() -> Path:
-    """返回最高有效版本目录。
+    """返回应启动的运行时目录。
 
-    优先级：更新器下载的版本目录（runtime/<版本>，带 .ready 且两 exe 齐全）
-    > payload 内嵌版本目录。这样"下载更新、重启生效"不需要替换 launcher 自身。
+    只认版本 >= payload 内嵌版本的更新目录（带 .ready 且两 exe 齐全），
+    取其中最高的；都不满足时回落到 payload 内嵌版本目录。这样：
+    - 更新器下载的高版本能"重启生效"，无需替换 launcher 自身；
+    - 历史遗留的低版本目录（如旧 4.6.0）不会被误选。
     """
     root = runtime_root()
-    best: tuple = (-1,)
+    payload_key = _version_key(APP_VERSION)
+    best_key = None
     best_dir: Optional[Path] = None
     try:
         for child in root.iterdir():
             key = _version_key(child.name)
-            if key <= (-1,) or not child.is_dir():
+            if not child.is_dir() or key < payload_key:
                 continue
             if not (child / ".ready").is_file():
                 continue
             if not all((child / name).is_file() and (child / name).stat().st_size > 0
                        for name in FILES):
                 continue
-            if key > best:
-                best, best_dir = key, child
+            if best_key is None or key > best_key:
+                best_key, best_dir = key, child
     except OSError:
         pass
     return best_dir if best_dir is not None else _payload_dir()
@@ -125,10 +128,12 @@ def _payload_ready() -> bool:
 
 
 def _runtime_ready() -> bool:
-    """是否有可直接启动的运行时（payload 缓存或更新器下载的版本）。"""
-    target = _runtime_dir()
-    if all((target / name).is_file() and (target / name).stat().st_size > 0
-           for name in FILES):
+    """是否有可直接启动的运行时。
+
+    若选中了更新的版本目录（_runtime_dir 已保证有效）直接用；
+    否则回落到 payload 版本，需按 payload 校验（重打包/缺 .ready 会判失效）。
+    """
+    if _runtime_dir() != _payload_dir():
         return True
     return _payload_ready()
 
