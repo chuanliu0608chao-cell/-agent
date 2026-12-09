@@ -62,7 +62,10 @@ USABLE_KINDS = {"installer", "archive", "inf", "doc", "video"}
 
 
 def read_inf_text(path: Any) -> Dict[str, str]:
-    raw = Path(path).read_bytes()[:MAX_INF_BYTES]
+    try:
+        raw = Path(path).read_bytes()[:MAX_INF_BYTES]
+    except OSError:
+        return {"text": "", "encoding": "utf-8"}
     if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
         return {"text": raw.decode("utf-16", errors="replace"), "encoding": "utf-16"}
     if raw.startswith(b"\xef\xbb\xbf"):

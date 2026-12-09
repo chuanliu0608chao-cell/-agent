@@ -1,0 +1,306 @@
+import { useEffect, useState } from 'react'
+import { Bot, Check, Eye, EyeOff, Info, ShieldCheck, Sun, Moon, RefreshCw } from 'lucide-react'
+import * as api from '../lib/api'
+import { cn, msg } from '../lib/utils'
+import { useAppStore } from '../store/app'
+import { Button, Card, Chip, ErrorNote, Field, Input, SectionHead, Select, Spinner } from '../components/ui'
+
+const ROLES = [
+  { value: 'printer_host', label: '打印主机' },
+  { value: 'client', label: '客户机' },
+  { value: 'local', label: '本地打印' },
+  { value: 'unknown', label: '不确定' },
+]
+
+export function SettingsView() {
+  const theme = useAppStore((s) => s.theme)
+  const setTheme = useAppStore((s) => s.setTheme)
+  const [ai, setAi] = useState<api.AiConfig>({
+    mode: 'offline',
+    base_url: '',
+    api_key: '',
+    model: '',
+    ollama_url: '',
+    ollama_model: '',
+  })
+  const [role, setRole] = useState('unknown')
+  const [showKey, setShowKey] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
+  const [error, setError] = useState('')
+  const [toast, setToast] = useState('')
+  const [sys, setSys] = useState<Awaited<ReturnType<typeof api.systemInfo>> | null>(null)
+  const [audit, setAudit] = useState<api.ElevationAuditItem[]>([])
+
+  useEffect(() => {
+    async function boot() {
+      try {
+        const [cfg, info, auditRes, boot] = await Promise.all([
+          api.getAiConfig(),
+          api.systemInfo(),
+          api.elevationAudit(20),
+          api.getBootstrap(),
+        ])
+        if (cfg.ok) setAi(cfg.config)
+        if (info.ok) setSys(info)
+        if (auditRes.ok) setAudit(auditRes.items || [])
+        if (boot.ok) setRole(boot.app?.role || 'unknown')
+      } catch (err) {
+        setError(msg(err))
+      }
+    }
+    boot()
+  }, [])
+
+  function flash(text: string) {
+    setToast(text)
+    setTimeout(() => setToast(''), 3200)
+  }
+
+  async function saveAi() {
+    setBusy('ai')
+    setError('')
+    try {
+      const res = await api.saveAiConfig({
+        mode: ai.mode,
+        base_url: ai.base_url,
+        api_key: ai.api_key,
+        model: ai.model,
+        ollama_url: ai.ollama_url,
+        ollama_model: ai.ollama_model,
+      })
+      if (!res.ok) throw new Error(res.error || '保存失败')
+      flash('AI 配置已保存')
+      const cfg = await api.getAiConfig()
+      if (cfg.ok) setAi(cfg.config)
+    } catch (err) {
+      setError(msg(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function testAi() {
+    setTesting(true)
+    setTest(null)
+    try {
+      const res = await api.testAiConnection({
+        mode: ai.mode,
+        base_url: ai.base_url,
+        api_key: ai.api_key,
+        model: ai.model,
+        ollama_url: ai.ollama_url,
+        ollama_model: ai.ollama_model,
+      })
+      setTest(res)
+    } catch (err) {
+      setTest({ ok: false, message: msg(err) })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  async function toggleKey() {
+    if (showKey) {
+      setShowKey(false)
+      setAi((prev) => ({ ...prev, api_key: prev.has_key ? `••••${(prev.api_key || '').slice(-4)}` : '' }))
+      return
+    }
+    try {
+      const res = await api.revealAiKey()
+      if (!res.ok) throw new Error(res.error || '读取失败')
+      setAi((prev) => ({ ...prev, api_key: res.api_key || '' }))
+      setShowKey(true)
+    } catch (err) {
+      setError(msg(err))
+    }
+  }
+
+  async function pickRole(value: string) {
+    const res = await api.setRole(value).catch(() => null)
+    if (res?.ok) {
+      setRole(res.role)
+      flash('角色已保存')
+    } else {
+      setError(res?.error || '保存失败')
+    }
+  }
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-4xl space-y-4 px-5 py-6">
+        {error ? <ErrorNote>{error}</ErrorNote> : null}
+        {toast ? <div className="rounded-lg bg-accent-soft px-3 py-2 text-xs text-accent">{toast}</div> : null}
+
+        <Card className="p-5">
+          <SectionHead
+            title="AI 引擎"
+            desc="本地 Ollama 与云端 API 共用同一套提示词和工具；API Key 只保存在本机。"
+            extra={
+              <div className="flex gap-2">
+                <Button size="sm" variant="secondary" onClick={testAi} disabled={testing}>
+                  {testing ? <Spinner className="h-3 w-3" /> : <RefreshCw size={14} />} 测试连接
+                </Button>
+                <Button size="sm" variant="primary" onClick={saveAi} disabled={Boolean(busy)}>
+                  <Check size={14} /> 保存
+                </Button>
+              </div>
+            }
+          />
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <Field label="运行模式">
+              <Select value={ai.mode} onChange={(event) => setAi((prev) => ({ ...prev, mode: event.target.value }))}>
+                <option value="cloud">云端 API</option>
+                <option value="offline">本地 Ollama</option>
+              </Select>
+            </Field>
+            <Field label="云端模型">
+              <Input value={ai.model} onChange={(event) => setAi((prev) => ({ ...prev, model: event.target.value }))} placeholder="agnes-2.5-flash" />
+            </Field>
+            <Field label="API 地址">
+              <Input value={ai.base_url} onChange={(event) => setAi((prev) => ({ ...prev, base_url: event.target.value }))} placeholder="https://…/v1" />
+            </Field>
+            <Field label="API Key">
+              <div className="flex gap-2">
+                <Input
+                  type={showKey ? 'text' : 'password'}
+                  value={ai.api_key}
+                  onChange={(event) => setAi((prev) => ({ ...prev, api_key: event.target.value }))}
+                  placeholder={ai.has_key ? '已保存，留空不覆盖' : 'sk-…'}
+                  autoComplete="off"
+                />
+                <Button size="sm" variant="ghost" onClick={toggleKey}>
+                  {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                </Button>
+              </div>
+            </Field>
+            <Field label="Ollama 地址">
+              <Input value={ai.ollama_url} onChange={(event) => setAi((prev) => ({ ...prev, ollama_url: event.target.value }))} placeholder="http://localhost:11434" />
+            </Field>
+            <Field label="Ollama 模型">
+              <Input value={ai.ollama_model} onChange={(event) => setAi((prev) => ({ ...prev, ollama_model: event.target.value }))} placeholder="llama3.2" />
+            </Field>
+          </div>
+          {test ? (
+            <div className={cn('mt-3 rounded-lg px-3 py-2 text-xs', test.ok ? 'bg-ok/10 text-ok' : 'bg-bad/10 text-bad')}>
+              {test.message}
+            </div>
+          ) : null}
+          <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-muted">
+            <Info size={13} className="mt-0.5 shrink-0" />
+            本地 Ollama 只是把推理放在本机，仍需要 Ollama 服务在运行；它不等于禁用网络的离线模式。
+          </p>
+        </Card>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card className="p-5">
+            <SectionHead title="本机角色" desc="只影响建议文案，不影响八层判定。" />
+            <div className="mt-3 flex flex-wrap gap-2">
+              {ROLES.map((item) => (
+                <button
+                  key={item.value}
+                  onClick={() => pickRole(item.value)}
+                  className={cn(
+                    'rounded-lg border px-3 py-1.5 text-xs transition-colors',
+                    role === item.value ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted hover:text-ink',
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </Card>
+
+          <Card className="p-5">
+            <SectionHead title="外观" desc="跟随你的环境切换明暗。" />
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => setTheme('light')}
+                className={cn(
+                  'flex flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs',
+                  theme === 'light' ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted',
+                )}
+              >
+                <Sun size={15} /> 浅色
+              </button>
+              <button
+                onClick={() => setTheme('dark')}
+                className={cn(
+                  'flex flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs',
+                  theme === 'dark' ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted',
+                )}
+              >
+                <Moon size={15} /> 深色
+              </button>
+            </div>
+          </Card>
+        </div>
+
+        <Card className="p-5">
+          <SectionHead title="运行信息" desc="配置位置、主机名、权限与版本。" />
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {[
+              ['配置文件', sys?.config_path],
+              ['主机名', sys?.host_name],
+              ['系统', sys?.os],
+              ['版本', sys?.version ? `v${sys.version}` : '—'],
+              ['权限', sys?.elevated ? '已提权' : '普通权限'],
+              ['AI 模式', sys?.ai_mode],
+            ].map(([label, value]) => (
+              <div key={String(label)} className="flex items-start gap-3 rounded-lg border border-line bg-bg/50 px-3 py-2 text-[11px]">
+                <span className="w-16 shrink-0 text-muted">{label}</span>
+                <span className="min-w-0 flex-1 break-all font-mono text-[10px] text-ink">{value || '—'}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 border-t border-line pt-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={14} className="text-accent" />
+              <span className="text-xs font-semibold text-ink">最近提权记录</span>
+              <span className="text-[10px] text-muted">最多 20 条，不含密码与完整命令</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto"
+                onClick={async () => {
+                  const res = await api.elevationAudit(20).catch(() => null)
+                  if (res?.ok) setAudit(res.items || [])
+                }}
+              >
+                刷新记录
+              </Button>
+            </div>
+            <div className="mt-2 space-y-1">
+              {audit.map((item, index) => (
+                <div key={index} className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-bg/50 px-2.5 py-1.5 text-[10px]">
+                  <span className="font-mono text-muted">{item.at}</span>
+                  <span className="font-medium text-ink">{item.action}</span>
+                  <span className="min-w-0 flex-1 truncate text-muted">{item.target || '—'}</span>
+                  <Chip tone={item.ok ? 'ok' : 'warn'}>{item.ok ? '成功' : '失败'}</Chip>
+                </div>
+              ))}
+              {!audit.length ? (
+                <p className="rounded-lg border border-dashed border-line py-6 text-center text-[11px] text-muted">
+                  还没有提权记录
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <div className="flex items-center gap-2">
+            <Bot size={15} className="text-accent" />
+            <SectionHead title="关于" desc="Printer Agent · 桌面运维智能体" />
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-muted">
+            前端已迁移到 React 18 + Vite + Tailwind CSS + Zustand + Framer Motion；桌面壳仍为 pywebview，兼容 Win7 / 32 位客户机的 WebView2 环境。
+            所有诊断与变更动作仍由 Python 后端白名单执行，前端只负责呈现与确认。
+          </p>
+        </Card>
+      </div>
+    </div>
+  )
+}

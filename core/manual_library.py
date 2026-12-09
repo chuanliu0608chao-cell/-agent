@@ -17,7 +17,7 @@ from core.paths import data_root
 
 logger = get_logger("manual_library")
 
-DEFAULT_ROOT = r"F:\U盘\打印相关\维修手册"
+DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\维修资料"
 DRAFT_DIR = data_root() / "manual_drafts"
 
 KIND_EXT = {

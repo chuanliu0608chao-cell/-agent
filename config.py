@@ -40,6 +40,9 @@ DEFAULT_CONFIG = {
         "learning_auto_confidence": 0.7,
     },
     "role": "unknown",
+    "software_repo": {
+        "root": r"F:\收藏软件库",
+    },
 }
 
 

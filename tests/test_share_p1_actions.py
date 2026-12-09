@@ -11,14 +11,14 @@ def test_enable_lan_guest_action_shape():
     assert action["risk"] == "high"
     assert action["requires_elevation"] is True
     assert action["reversible"] is True
-    assert action["verify_expected_min"] == "4"
+    assert action["verify_expected_min"] == "5"
 
 
 def test_enable_lan_guest_backs_up_before_writes():
     command = get_action_by_id("enable_lan_guest_access")["command"]
     for token in ("lan_auth_", "restrictanonymous", "limitblankpassworduse",
                   "forceguest", "Guest", "LocalSubNet",
-                  "PA-SMB-445", "PA-SMB-139", "PA-SMB-137", "PA-SMB-138"):
+                  "PA-SMB-445", "PA-SMB-135", "PA-SMB-139", "PA-SMB-137", "PA-SMB-138"):
         assert token in command, token
     assert command.index("lan_auth_") < command.index("Set-ItemProperty")
     assert command.index("net user Guest /active:yes") > command.index("lan_auth_")

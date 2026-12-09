@@ -384,3 +384,137 @@ def run_elevated_unc(host: str, share: str, driver: str, printer_name: str) -> d
            duration_ms=int((time.time() - started) * 1000), mode="unc",
            reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
     return result
+
+
+# ------------------------------------------------------------------ REA 动作通道
+_REA_PARAM_MAX_BYTES = 64 * 1024
+_REA_PARAM_MAX_ITEMS = 32
+
+
+def _validate_rea_params(params: Any) -> Optional[str]:
+    """REA 参数校验：必须是标量字典，禁止嵌套对象 / 控制字符 / 超大负载。
+
+    返回 None 表示通过，否则返回可读的拒绝原因。空参数（None 或空 dict）通过。
+    """
+    if params is None:
+        return None
+    if not isinstance(params, dict):
+        return "REA 参数必须是字典"
+    if len(params) > _REA_PARAM_MAX_ITEMS:
+        return "REA 参数过多（最多 {} 项）".format(_REA_PARAM_MAX_ITEMS)
+    total = 0
+    for key, value in params.items():
+        if not isinstance(key, str) or not key.strip():
+            return "REA 参数键必须是非空字符串"
+        if isinstance(value, (dict, list, tuple)):
+            return "REA 参数值必须是标量（不允许嵌套对象）"
+        if value is None or isinstance(value, (str, int, float, bool)):
+            text = str(value)
+        else:
+            return "REA 参数值类型不支持: {}".format(type(value).__name__)
+        if "\x00" in text or "\r" in text or "\n" in text:
+            return "REA 参数含非法字符（NUL / 换行）"
+        total += len(key) + len(text)
+    if total > _REA_PARAM_MAX_BYTES:
+        return "REA 参数过大（超过 64KB）"
+    return None
+
+
+def run_elevated_rea(action_id: str, params: Optional[Dict[str, Any]] = None) -> dict:
+    """提权执行 REA 动作 —— 统一注册中心的 REA 专用执行通道。
+
+    校验链（与 core.actions.run_rea_action 文档一致）：
+      1. registry_status() —— 动作 ID 冲突时 fail-closed 拒绝执行；
+      2. get_action_by_id() —— 必须是已登记的 REA 动作（带 handler）；
+      3. 参数校验          —— 标量字典、大小与非法字符限制；
+      4. 提权闭环          —— requires_elevation 且非管理员时经 UAC 拉起
+         提权 Helper（--mode rea，params 文件 + nonce 校验）执行；
+         否则本进程内直接执行；两条路径均写提权审计。
+    实际执行仍委托 core.rea_print_actions 的专用执行器，本通道只加校验与提权门槛。
+    """
+    action_id = str(action_id or "")
+    params = params if isinstance(params, dict) else {}
+    started = time.time()
+
+    try:
+        from core.actions import registry_status
+        status = registry_status()
+    except Exception as exc:
+        return _failure("unknown", "注册表一致性校验失败：{}".format(exc))
+    if not status.get("ok"):
+        return _failure("registry_conflict",
+                        "动作注册表校验失败，拒绝执行：{}".format(status.get("error")))
+
+    action = get_action_by_id(action_id)
+    if action is None:
+        return _failure("unknown", "未知动作: {}".format(action_id))
+    if not action.get("handler"):
+        return _failure("unknown",
+                        "动作 {} 不是 REA 专用动作，请走 Helper 命令路径".format(action_id))
+
+    manual_command = ""
+    target = str(action.get("name") or action_id)
+    invalid = _validate_rea_params(params)
+    if invalid:
+        result = _failure("bad_params", invalid)
+        _audit(action_id, target, False, error=invalid, mode="rea",
+               reason_code="bad_params")
+        return result
+
+    detail = "keys:{}".format(",".join(sorted(str(k) for k in params))[:160])
+
+    if is_admin() or not action.get("requires_elevation", True):
+        try:
+            from core.rea_print_actions import run_rea_action as _rea_run
+            result = _rea_run(action_id, params)
+        except Exception as exc:
+            result = _failure("unknown", str(exc), manual_command)
+        result = _decorate_failure(result, manual_command)
+        _audit(action_id, target, bool(result.get("ok")),
+               detail=detail,
+               error="" if result.get("ok") else str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000),
+               mode="rea-local",
+               reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
+        return result
+
+    nonce = uuid.uuid4().hex
+    params_file = os.path.join(tempfile.gettempdir(), "pa_rea_params.json")
+    out_file = os.path.join(tempfile.gettempdir(), "pa_rea_out.json")
+    for path in (params_file, out_file):
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except Exception:
+            pass
+
+    payload = {"action_id": action_id, "params": params, "nonce": nonce}
+    try:
+        with open(params_file, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+    except Exception as exc:
+        result = _failure("unknown", "写入 REA 参数失败: {}".format(exc), manual_command)
+        _audit(action_id, target, False, detail=detail,
+               error=str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000), mode="uac-rea",
+               reason_code="unknown")
+        return result
+
+    launch = _launch_helper(
+        '--mode rea --rea-file "{}" --nonce "{}" --out "{}"'.format(
+            params_file, nonce, out_file),
+        timeout=240)
+    if not launch.get("ok"):
+        result = _decorate_failure(launch, manual_command)
+        _audit(action_id, target, False, detail=detail,
+               error=str(result.get("error") or ""),
+               duration_ms=int((time.time() - started) * 1000), mode="uac-rea",
+               reason_code=str(result.get("reason_code") or "unknown"))
+        return result
+
+    result = _decorate_failure(_read_out(out_file), manual_command)
+    _audit(action_id, target, bool(result.get("ok")), detail=detail,
+           error="" if result.get("ok") else str(result.get("error") or ""),
+           duration_ms=int((time.time() - started) * 1000), mode="uac-rea",
+           reason_code="" if result.get("ok") else str(result.get("reason_code") or "unknown"))
+    return result

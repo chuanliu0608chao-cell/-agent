@@ -1,0 +1,752 @@
+{
+  "A_bridge_methods_used_by_views": {
+    "ai_analyze": [
+      "AiAnalysis.vue"
+    ],
+    "ai_preview": [
+      "AiAnalysis.vue"
+    ],
+    "ai_status": [
+      "AiAnalysis.vue"
+    ],
+    "apply_restore": [
+      "PrintOps.vue"
+    ],
+    "asset_report": [
+      "PrintOps.vue"
+    ],
+    "batch_checkup": [
+      "PrintOps.vue"
+    ],
+    "bundled_everything_query": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_everything_start": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_everything_status": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_everything_stop": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_hardware_summary": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_hwcheck_launch": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_ocr_recognize": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_tools_status": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_umioocr_start": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_umioocr_status": [
+      "ToolboxPro.vue"
+    ],
+    "bundled_umioocr_stop": [
+      "ToolboxPro.vue"
+    ],
+    "choose_driver_root": [
+      "DriverLibrary.vue"
+    ],
+    "choose_external_path": [
+      "ExternalTools.vue"
+    ],
+    "choose_image_path": [
+      "ToolboxPro.vue"
+    ],
+    "choose_pdf": [
+      "CloudPrint.vue"
+    ],
+    "choose_pdf_path": [
+      "ToolboxPro.vue"
+    ],
+    "choose_print_files": [
+      "PrintStudio.vue"
+    ],
+    "choose_xiucai": [
+      "PrintStudio.vue"
+    ],
+    "cloud_choose_root": [
+      "CloudPrint.vue"
+    ],
+    "cloud_launch": [
+      "CloudPrint.vue"
+    ],
+    "cloud_open": [
+      "CloudPrint.vue"
+    ],
+    "cloud_overview": [
+      "CloudPrint.vue"
+    ],
+    "connect_discovered": [
+      "Toolbox.vue"
+    ],
+    "connect_shared": [
+      "PrintOps.vue"
+    ],
+    "create_snapshot": [
+      "Snapshots.vue"
+    ],
+    "credential_guide": [
+      "Toolbox.vue"
+    ],
+    "decision_node": [
+      "Knowledge.vue"
+    ],
+    "diagnosis_suggestions": [
+      "Knowledge.vue"
+    ],
+    "discover_printers": [
+      "Toolbox.vue"
+    ],
+    "evidence_data": [
+      "AiAnalysis.vue"
+    ],
+    "export_evidence": [
+      "PrinterAdvanced.vue",
+      "Toolbox.vue"
+    ],
+    "export_report": [
+      "Evidence.vue"
+    ],
+    "external_add": [
+      "ExternalTools.vue"
+    ],
+    "external_launch": [
+      "ExternalTools.vue"
+    ],
+    "external_remove": [
+      "ExternalTools.vue"
+    ],
+    "external_tools": [
+      "ExternalTools.vue"
+    ],
+    "get_ai_config": [
+      "AiAnalysis.vue",
+      "Settings.vue"
+    ],
+    "get_bootstrap": [
+      "App.vue",
+      "Diagnosis.vue",
+      "Settings.vue",
+      "ShareWizard.vue",
+      "ToolboxPro.vue"
+    ],
+    "get_driver_library": [
+      "DriverLibrary.vue"
+    ],
+    "install_driver": [
+      "DriverLibrary.vue",
+      "PrintCheckup.vue"
+    ],
+    "knowledge_list": [
+      "Knowledge.vue"
+    ],
+    "knowledge_search": [
+      "Knowledge.vue"
+    ],
+    "lan_hosts": [
+      "Toolbox.vue"
+    ],
+    "list_config_backups": [
+      "PrintOps.vue"
+    ],
+    "list_driver_packages": [
+      "Toolbox.vue"
+    ],
+    "list_snapshots": [
+      "Snapshots.vue"
+    ],
+    "local_printer_ips": [
+      "Toolbox.vue"
+    ],
+    "manual_choose_root": [
+      "ManualLibrary.vue"
+    ],
+    "manual_extract": [
+      "ManualLibrary.vue"
+    ],
+    "manual_open": [
+      "ManualLibrary.vue"
+    ],
+    "manual_recommend": [
+      "ManualLibrary.vue"
+    ],
+    "manual_root": [
+      "ManualLibrary.vue"
+    ],
+    "manual_save_draft": [
+      "ManualLibrary.vue"
+    ],
+    "manual_scan": [
+      "ManualLibrary.vue"
+    ],
+    "office_choose_filee": [
+      "PrintStudio.vue"
+    ],
+    "office_converters": [
+      "PrintStudio.vue"
+    ],
+    "open_credential_manager": [
+      "Toolbox.vue"
+    ],
+    "open_driver": [
+      "DriverLibrary.vue",
+      "PrintCheckup.vue"
+    ],
+    "open_driver_url": [
+      "DriverLibrary.vue",
+      "Toolbox.vue"
+    ],
+    "open_local_file": [
+      "PrintOps.vue"
+    ],
+    "open_printer_settings": [
+      "PrintStudio.vue"
+    ],
+    "plan_restore": [
+      "PrintOps.vue"
+    ],
+    "print_job_action": [
+      "PrintOps.vue"
+    ],
+    "print_jobs": [
+      "PrintOps.vue"
+    ],
+    "print_test_page": [
+      "PrintCheckup.vue",
+      "ShareWizard.vue"
+    ],
+    "printer_acl_elevated": [
+      "PrinterAdvanced.vue"
+    ],
+    "printer_config": [
+      "PrinterAdvanced.vue"
+    ],
+    "probe_shares": [
+      "PrintOps.vue"
+    ],
+    "qr_png": [
+      "Toolbox.vue"
+    ],
+    "recommend_drivers": [
+      "DriverLibrary.vue",
+      "PrintCheckup.vue"
+    ],
+    "remove_credential": [
+      "Toolbox.vue"
+    ],
+    "remove_driver_package": [
+      "Toolbox.vue"
+    ],
+    "restore_snapshot": [
+      "Snapshots.vue"
+    ],
+    "reveal_ai_key": [
+      "Settings.vue"
+    ],
+    "run_checkup": [
+      "PrintCheckup.vue"
+    ],
+    "run_diagnosis": [
+      "Diagnosis.vue"
+    ],
+    "save_ai_config": [
+      "Settings.vue"
+    ],
+    "save_credential": [
+      "Toolbox.vue"
+    ],
+    "set_default_printer": [
+      "PrinterAdvanced.vue"
+    ],
+    "set_print_config": [
+      "PrinterAdvanced.vue"
+    ],
+    "set_role": [
+      "Settings.vue"
+    ],
+    "set_theme": [
+      "Settings.vue"
+    ],
+    "share_assess": [
+      "ShareWizard.vue"
+    ],
+    "share_knowledge": [
+      "ShareWizard.vue"
+    ],
+    "silent_send": [
+      "CloudPrint.vue"
+    ],
+    "silent_start": [
+      "CloudPrint.vue"
+    ],
+    "silent_stop": [
+      "CloudPrint.vue"
+    ],
+    "silent_test": [
+      "CloudPrint.vue"
+    ],
+    "snapshot_capabilities": [
+      "Snapshots.vue"
+    ],
+    "snmp_supplies": [
+      "Toolbox.vue"
+    ],
+    "studio_batch_print": [
+      "PrintStudio.vue"
+    ],
+    "studio_enable_pdf": [
+      "PrintStudio.vue"
+    ],
+    "studio_printers": [
+      "PrintOps.vue",
+      "PrintStudio.vue"
+    ],
+    "studio_share": [
+      "PrintStudio.vue"
+    ],
+    "studio_test_page": [
+      "PrintStudio.vue"
+    ],
+    "test_ai_connection": [
+      "Settings.vue"
+    ],
+    "toolbox_actions": [
+      "Toolbox.vue"
+    ],
+    "toolbox_activation": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_apply_ip": [
+      "Toolbox.vue"
+    ],
+    "toolbox_cancel_shutdown": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_capabilities": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_classic_menu_state": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_open_panel": [
+      "Toolbox.vue"
+    ],
+    "toolbox_pdf_text": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_ping": [
+      "Toolbox.vue"
+    ],
+    "toolbox_qr_decode": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_qr_generate": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_qr_save": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_restore_dhcp": [
+      "Toolbox.vue"
+    ],
+    "toolbox_run": [
+      "Toolbox.vue"
+    ],
+    "toolbox_scan_lan": [
+      "Toolbox.vue"
+    ],
+    "toolbox_schedule_shutdown": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_set_classic_menu": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_snapshot": [
+      "Toolbox.vue"
+    ],
+    "toolbox_wifi_key": [
+      "ToolboxPro.vue"
+    ],
+    "toolbox_wifi_profiles": [
+      "ToolboxPro.vue"
+    ],
+    "unc_options": [
+      "UncMap.vue"
+    ],
+    "update_pause": [
+      "PrintStudio.vue"
+    ],
+    "update_resume": [
+      "PrintStudio.vue"
+    ],
+    "update_status": [
+      "PrintStudio.vue"
+    ],
+    "web_print_start": [
+      "Toolbox.vue"
+    ],
+    "web_print_status": [
+      "Toolbox.vue"
+    ],
+    "web_print_stop": [
+      "Toolbox.vue"
+    ],
+    "xiucai_launch": [
+      "PrintStudio.vue"
+    ],
+    "xiucai_status": [
+      "PrintStudio.vue"
+    ]
+  },
+  "A_distinct_used": 131,
+  "B_pyc_total": 186,
+  "B_pyc_without_view_call": [
+    "bsod_scan",
+    "catalog_download",
+    "catalog_download_url",
+    "catalog_search",
+    "catalog_set_enabled",
+    "catalog_status",
+    "choose_driver_package",
+    "connect_batch",
+    "driver_export",
+    "driver_export_plan",
+    "driver_import",
+    "driver_inspect",
+    "elevation_audit",
+    "export_config",
+    "get_actions",
+    "get_printer_overview",
+    "get_theme",
+    "machine_metrics",
+    "machine_overview",
+    "manual_dependencies",
+    "network_check",
+    "office_set_filee",
+    "plan_auto_fix",
+    "print_client_add",
+    "print_client_drivers",
+    "print_client_printers",
+    "print_client_remove",
+    "print_client_test",
+    "raw_clear",
+    "raw_jobs",
+    "raw_retry",
+    "raw_start",
+    "raw_status",
+    "raw_stop",
+    "run_action",
+    "scan_choose_folder",
+    "scan_config",
+    "scan_delete_profile",
+    "scan_devices",
+    "scan_diagnostics",
+    "scan_folder_info",
+    "scan_open_folder",
+    "scan_prepare_folder",
+    "scan_reset_profiles",
+    "scan_run",
+    "scan_save_profile",
+    "scan_set_folder",
+    "scan_share_folder",
+    "scan_unshare_folder",
+    "set_driver_root",
+    "system_checkup",
+    "system_info",
+    "toolbox_ip_plan",
+    "unc_map",
+    "xiucai_set_path"
+  ],
+  "C_orphan_core_modules": [
+    "analyzers",
+    "app_deploy",
+    "auto_fix",
+    "batch_connect",
+    "bsod",
+    "bundled_tools",
+    "catalog",
+    "cloud_print",
+    "decision_tree",
+    "driver_library",
+    "driver_match",
+    "driver_package",
+    "event_ai",
+    "experience",
+    "external",
+    "file_server",
+    "installshield",
+    "knowledge",
+    "machine",
+    "manual_library",
+    "naps2",
+    "print_checkup",
+    "print_client",
+    "print_extra",
+    "print_ops",
+    "print_studio",
+    "printer_config",
+    "qr_code",
+    "raw_print",
+    "remote_batch",
+    "remote_events",
+    "remote_services",
+    "report",
+    "safeport",
+    "scanner",
+    "scheduler",
+    "share_wizard",
+    "snmp",
+    "system_checkup",
+    "unc"
+  ],
+  "D_actions_total": 20,
+  "D_action_ids": [
+    "allow_insecure_guest",
+    "clear_ghost_connections",
+    "clear_queue",
+    "clear_queue_and_restart",
+    "disable_insecure_guest",
+    "enable_discovery",
+    "enable_firewall_rules",
+    "enable_lan_guest_access",
+    "fix_point_and_print_policy",
+    "lan_share_full_fix",
+    "recreate_spooler_service",
+    "reset_windows_update_components",
+    "restart_network_base_services",
+    "restart_spooler",
+    "restart_time_service",
+    "restart_update_services",
+    "restore_lan_auth_default",
+    "set_network_private",
+    "set_rpc_auth_level",
+    "sync_time"
+  ],
+  "D_decision_tree_refs": [],
+  "D_dangling_refs": {
+    "knowledge": [
+      "client_raw_printer_add",
+      "fix_error_11b",
+      "import_driver_package",
+      "remove_print_driver_package"
+    ]
+  },
+  "E_snapshot_keys_raw": [
+    "HKCU\\Printers\"",
+    "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\"",
+    "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Printers\"",
+    "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters\"",
+    "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Spooler\""
+  ],
+  "E_risk_map": {
+    "allow_insecure_guest": {
+      "risk": "medium",
+      "touches": [],
+      "has_verify": false
+    },
+    "clear_ghost_connections": {
+      "risk": "medium",
+      "touches": [],
+      "has_verify": true
+    },
+    "clear_queue": {
+      "risk": "low",
+      "touches": [
+        "queue"
+      ],
+      "has_verify": true
+    },
+    "clear_queue_and_restart": {
+      "risk": "low",
+      "touches": [
+        "queue",
+        "service"
+      ],
+      "has_verify": true
+    },
+    "disable_insecure_guest": {
+      "risk": "low",
+      "touches": [],
+      "has_verify": false
+    },
+    "enable_discovery": {
+      "risk": "low",
+      "touches": [
+        "service"
+      ],
+      "has_verify": true
+    },
+    "enable_firewall_rules": {
+      "risk": "low",
+      "touches": [],
+      "has_verify": false
+    },
+    "enable_lan_guest_access": {
+      "risk": "high",
+      "touches": [],
+      "has_verify": false
+    },
+    "fix_point_and_print_policy": {
+      "risk": "high",
+      "touches": [],
+      "has_verify": false
+    },
+    "lan_share_full_fix": {
+      "risk": "medium",
+      "touches": [],
+      "has_verify": true
+    },
+    "recreate_spooler_service": {
+      "risk": "high",
+      "touches": [],
+      "has_verify": true
+    },
+    "reset_windows_update_components": {
+      "risk": "medium",
+      "touches": [],
+      "has_verify": false
+    },
+    "restart_network_base_services": {
+      "risk": "low",
+      "touches": [],
+      "has_verify": true
+    },
+    "restart_spooler": {
+      "risk": "low",
+      "touches": [
+        "service"
+      ],
+      "has_verify": true
+    },
+    "restart_time_service": {
+      "risk": "low",
+      "touches": [],
+      "has_verify": true
+    },
+    "restart_update_services": {
+      "risk": "medium",
+      "touches": [],
+      "has_verify": true
+    },
+    "restore_lan_auth_default": {
+      "risk": "medium",
+      "touches": [],
+      "has_verify": false
+    },
+    "set_network_private": {
+      "risk": "low",
+      "touches": [],
+      "has_verify": false
+    },
+    "set_rpc_auth_level": {
+      "risk": "high",
+      "touches": [],
+      "has_verify": false
+    },
+    "sync_time": {
+      "risk": "low",
+      "touches": [],
+      "has_verify": true
+    }
+  },
+  "F_remote": {
+    "remote_core": {
+      "imports": [],
+      "defines_session_fn": [
+        "_make_session"
+      ],
+      "run_ps_calls": 2,
+      "direct_winrm": true
+    },
+    "remote_batch": {
+      "imports": [
+        "remote_core"
+      ],
+      "defines_session_fn": [],
+      "run_ps_calls": 0,
+      "direct_winrm": true
+    },
+    "remote_events": {
+      "imports": [
+        "collectors"
+      ],
+      "defines_session_fn": [],
+      "run_ps_calls": 1,
+      "direct_winrm": true
+    },
+    "remote_services": {
+      "imports": [
+        "remote_core"
+      ],
+      "defines_session_fn": [],
+      "run_ps_calls": 0,
+      "direct_winrm": false
+    }
+  },
+  "G_module_cases": {
+    "actions": 9,
+    "batch_connect": 11,
+    "elevation": 10,
+    "experience": 66,
+    "file_server": 17,
+    "learning": 19,
+    "machine": 25,
+    "office_convert": 21,
+    "paths": 12,
+    "print_client": 17,
+    "print_extra": 10,
+    "print_ops": 39,
+    "print_studio": 5,
+    "raw_print": 7,
+    "remote_batch": 24,
+    "remote_core": 27,
+    "remote_events": 10,
+    "safeport": 3,
+    "scanner": 49,
+    "share_wizard": 10,
+    "silent_print": 20,
+    "snapshot": 12,
+    "system_checkup": 18,
+    "toolbox": 58,
+    "unc": 20
+  },
+  "G_modules_without_tests": [
+    "analyzers",
+    "app_deploy",
+    "auto_fix",
+    "bsod",
+    "bundled_tools",
+    "catalog",
+    "cloud_print",
+    "collectors",
+    "decision_tree",
+    "driver_library",
+    "driver_match",
+    "driver_package",
+    "event_ai",
+    "external",
+    "installshield",
+    "knowledge",
+    "knowledge_md",
+    "manual_library",
+    "models",
+    "naps2",
+    "print_checkup",
+    "printer_config",
+    "qr_code",
+    "rea_print_actions",
+    "remote_services",
+    "report",
+    "restore_plan",
+    "scheduler",
+    "snmp"
+  ]
+}

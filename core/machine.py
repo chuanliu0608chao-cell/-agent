@@ -49,6 +49,20 @@ $mem = @(Get-CimInstance Win32_PhysicalMemory)
 $dd = @(Get-CimInstance Win32_DiskDrive)
 $vol = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3")
 $gpu = @(Get-CimInstance Win32_VideoController)
+$gpuMem = @{}
+$gpuClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+Get-ChildItem $gpuClass -ErrorAction SilentlyContinue | ForEach-Object {
+  $entry = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+  $desc = [string]$entry.DriverDesc
+  if ($desc) {
+    $bytes = 0
+    $qw = $entry.'HardwareInformation.qwMemorySize'
+    $ms = $entry.'HardwareInformation.MemorySize'
+    if ($qw) { $bytes = [long]$qw }
+    elseif ($ms) { $bytes = [long]$ms }
+    if ($bytes -gt 0) { $gpuMem[$desc] = $bytes }
+  }
+}
 $up = 0
 if ($os.LastBootUpTime) { $up = [int]((Get-Date) - $os.LastBootUpTime).TotalSeconds }
 [ordered]@{
@@ -111,10 +125,15 @@ if ($os.LastBootUpTime) { $up = [int]((Get-Date) - $os.LastBootUpTime).TotalSeco
     }
   })
   gpus = @($gpu | ForEach-Object {
+    $gpuName = [string]$_.Name
     $ram = 0
-    if ($_.AdapterRAM) { $ram = [long]$_.AdapterRAM; if ($ram -lt 0) { $ram = 0 } }
+    if ($gpuMem.ContainsKey($gpuName)) { $ram = [long]$gpuMem[$gpuName] }
+    if ($ram -le 0 -and $_.AdapterRAM) {
+      $ram = [long]$_.AdapterRAM
+      if ($ram -lt 0) { $ram = 0 }
+    }
     [ordered]@{
-      name = [string]$_.Name
+      name = $gpuName
       memory = $ram
       driver = [string]$_.DriverVersion
     }
@@ -395,7 +414,13 @@ def _parse_hardware(data: Any) -> Dict[str, Any]:
             "name": name,
             "memory": _bytes(row.get("memory")),
             "driver": _text(row.get("driver")),
+            "virtual": any(tag in name.lower() for tag in (
+                "remote display", "idddriver", "virtual", "oray",
+                "parsec", "sunshine", "displaylink",
+            )),
         })
+    # 物理显卡优先，虚拟显示适配器放后面，避免把远程/串流显示当独显
+    gpus.sort(key=lambda item: (bool(item.get("virtual")), item.get("name") or ""))
 
     return {
         "ok": True,

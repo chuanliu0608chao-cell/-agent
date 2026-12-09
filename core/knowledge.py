@@ -22,11 +22,22 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "code": "0x00000709",
         "aliases": ["0x709", "709"],
         "scene": "A-共享打印",
-        "root_cause": "Point-and-Print 驱动提权限制 / ghost handle 残留",
-        "checks": ["HKCU\\Printers\\Connections 残留", "驱动架构匹配", "PrintService 事件日志"],
-        "action": "先清 ghost 连接 → 临时放宽 PnP（用完还原）→ Local Port UNC 回退",
+        "root_cause": (
+            "2021-09 补丁后共享打印 RPC 走 TCP 端口冲突 / Point-and-Print 驱动提权限制 / ghost handle 残留；"
+            "官方主方案是强制 RPC 走命名管道（RpcUseNamedPipeProtocol=1）"
+        ),
+        "checks": [
+            "RpcUseNamedPipeProtocol（Print\\RPC\\Windows NT\\Printers\\RPC）",
+            "主机 135/445 端口可达",
+            "HKCU\\Printers\\Connections 残留",
+            "驱动架构匹配（优先 v4 驱动）",
+        ],
+        "action": (
+            "首选 fix_error_709_rpc（强制 RPC 走命名管道，带 reg 备份回滚）→ 检查主机 135/445 防火墙 → "
+            "再清 ghost 连接 / Local Port UNC 回退；服务重启+清 spool\\PRINTERS 兜底"
+        ),
         "risk": "medium",
-        "action_id": "clear_ghost_connections",
+        "action_id": "fix_error_709_rpc",
     },
     {
         "code": "0x00000006",

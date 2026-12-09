@@ -1,0 +1,402 @@
+[
+  {
+    "timestamp": "2026-12-08 22:47:07",
+    "overall": "WARN",
+    "counts": {
+      "PASS": 10,
+      "WARN": 1,
+      "FAIL": 0,
+      "UNKNOWN": 0
+    },
+    "layers": [
+      {
+        "name": "1. Spooler 服务",
+        "verdict": "PASS",
+        "detail": "Print Spooler 正在运行"
+      },
+      {
+        "name": "2. 依赖服务",
+        "verdict": "PASS",
+        "detail": "核心依赖运行正常"
+      },
+      {
+        "name": "3. 打印机清单",
+        "verdict": "PASS",
+        "detail": "检测到 2 台打印机，端口绑定正常"
+      },
+      {
+        "name": "4. 驱动",
+        "verdict": "PASS",
+        "detail": "已安装 8 个驱动，打印机驱动引用正常"
+      },
+      {
+        "name": "5. 网络配置",
+        "verdict": "PASS",
+        "detail": "网络为专用/域配置，共享可用"
+      },
+      {
+        "name": "6. 防火墙规则",
+        "verdict": "PASS",
+        "detail": "共享防火墙规则已启用（32 条）"
+      },
+      {
+        "name": "7. 网络发现",
+        "verdict": "PASS",
+        "detail": "网络发现服务运行正常"
+      },
+      {
+        "name": "8. 注册表策略",
+        "verdict": "PASS",
+        "detail": "打印相关策略正常"
+      },
+      {
+        "name": "9. 端口",
+        "verdict": "PASS",
+        "detail": "11 个端口（其中 0 个 TCP/IP）"
+      },
+      {
+        "name": "10. 队列",
+        "verdict": "PASS",
+        "detail": "打印队列空闲"
+      },
+      {
+        "name": "12. 打印事件",
+        "verdict": "WARN",
+        "detail": "近 4 条打印事件中有 4 条错误/严重（EventID：372、372、372、372）"
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-08 22:58:27",
+    "overall": "WARN",
+    "counts": {
+      "PASS": 10,
+      "WARN": 1,
+      "FAIL": 0,
+      "UNKNOWN": 0
+    },
+    "layers": [
+      {
+        "name": "1. Spooler 服务",
+        "verdict": "PASS",
+        "detail": "Print Spooler 正在运行"
+      },
+      {
+        "name": "2. 依赖服务",
+        "verdict": "PASS",
+        "detail": "核心依赖运行正常"
+      },
+      {
+        "name": "3. 打印机清单",
+        "verdict": "PASS",
+        "detail": "检测到 2 台打印机，端口绑定正常"
+      },
+      {
+        "name": "4. 驱动",
+        "verdict": "PASS",
+        "detail": "已安装 8 个驱动，打印机驱动引用正常"
+      },
+      {
+        "name": "5. 网络配置",
+        "verdict": "PASS",
+        "detail": "网络为专用/域配置，共享可用"
+      },
+      {
+        "name": "6. 防火墙规则",
+        "verdict": "PASS",
+        "detail": "共享防火墙规则已启用（32 条）"
+      },
+      {
+        "name": "7. 网络发现",
+        "verdict": "PASS",
+        "detail": "网络发现服务运行正常"
+      },
+      {
+        "name": "8. 注册表策略",
+        "verdict": "PASS",
+        "detail": "打印相关策略正常"
+      },
+      {
+        "name": "9. 端口",
+        "verdict": "PASS",
+        "detail": "11 个端口（其中 0 个 TCP/IP）"
+      },
+      {
+        "name": "10. 队列",
+        "verdict": "PASS",
+        "detail": "打印队列空闲"
+      },
+      {
+        "name": "12. 打印事件",
+        "verdict": "WARN",
+        "detail": "近 4 条打印事件中有 4 条错误/严重（EventID：372、372、372、372）"
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-08 23:17:14",
+    "overall": "WARN",
+    "counts": {
+      "PASS": 10,
+      "WARN": 1,
+      "FAIL": 0,
+      "UNKNOWN": 0
+    },
+    "layers": [
+      {
+        "name": "1. Spooler 服务",
+        "verdict": "PASS",
+        "detail": "Print Spooler 正在运行"
+      },
+      {
+        "name": "2. 依赖服务",
+        "verdict": "PASS",
+        "detail": "核心依赖运行正常"
+      },
+      {
+        "name": "3. 打印机清单",
+        "verdict": "PASS",
+        "detail": "检测到 2 台打印机，端口绑定正常"
+      },
+      {
+        "name": "4. 驱动",
+        "verdict": "PASS",
+        "detail": "已安装 8 个驱动，打印机驱动引用正常"
+      },
+      {
+        "name": "5. 网络配置",
+        "verdict": "PASS",
+        "detail": "网络为专用/域配置，共享可用"
+      },
+      {
+        "name": "6. 防火墙规则",
+        "verdict": "PASS",
+        "detail": "共享防火墙规则已启用（32 条）"
+      },
+      {
+        "name": "7. 网络发现",
+        "verdict": "PASS",
+        "detail": "网络发现服务运行正常"
+      },
+      {
+        "name": "8. 注册表策略",
+        "verdict": "PASS",
+        "detail": "打印相关策略正常"
+      },
+      {
+        "name": "9. 端口",
+        "verdict": "PASS",
+        "detail": "11 个端口（其中 0 个 TCP/IP）"
+      },
+      {
+        "name": "10. 队列",
+        "verdict": "PASS",
+        "detail": "打印队列空闲"
+      },
+      {
+        "name": "12. 打印事件",
+        "verdict": "WARN",
+        "detail": "近 4 条打印事件中有 4 条错误/严重（EventID：372、372、372、372）"
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-08 23:22:17",
+    "overall": "WARN",
+    "counts": {
+      "PASS": 10,
+      "WARN": 1,
+      "FAIL": 0,
+      "UNKNOWN": 0
+    },
+    "layers": [
+      {
+        "name": "1. Spooler 服务",
+        "verdict": "PASS",
+        "detail": "Print Spooler 正在运行"
+      },
+      {
+        "name": "2. 依赖服务",
+        "verdict": "PASS",
+        "detail": "核心依赖运行正常"
+      },
+      {
+        "name": "3. 打印机清单",
+        "verdict": "PASS",
+        "detail": "检测到 2 台打印机，端口绑定正常"
+      },
+      {
+        "name": "4. 驱动",
+        "verdict": "PASS",
+        "detail": "已安装 8 个驱动，打印机驱动引用正常"
+      },
+      {
+        "name": "5. 网络配置",
+        "verdict": "PASS",
+        "detail": "网络为专用/域配置，共享可用"
+      },
+      {
+        "name": "6. 防火墙规则",
+        "verdict": "PASS",
+        "detail": "共享防火墙规则已启用（32 条）"
+      },
+      {
+        "name": "7. 网络发现",
+        "verdict": "PASS",
+        "detail": "网络发现服务运行正常"
+      },
+      {
+        "name": "8. 注册表策略",
+        "verdict": "PASS",
+        "detail": "打印相关策略正常"
+      },
+      {
+        "name": "9. 端口",
+        "verdict": "PASS",
+        "detail": "11 个端口（其中 0 个 TCP/IP）"
+      },
+      {
+        "name": "10. 队列",
+        "verdict": "PASS",
+        "detail": "打印队列空闲"
+      },
+      {
+        "name": "12. 打印事件",
+        "verdict": "WARN",
+        "detail": "近 4 条打印事件中有 4 条错误/严重（EventID：372、372、372、372）"
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-08 23:30:44",
+    "overall": "WARN",
+    "counts": {
+      "PASS": 10,
+      "WARN": 1
+    },
+    "layers": [
+      {
+        "name": "1. Spooler 服务",
+        "verdict": "PASS",
+        "detail": "Print Spooler 正在运行"
+      },
+      {
+        "name": "2. 依赖服务",
+        "verdict": "PASS",
+        "detail": "核心依赖运行正常"
+      },
+      {
+        "name": "3. 打印机清单",
+        "verdict": "PASS",
+        "detail": "检测到 2 台打印机，端口绑定正常"
+      },
+      {
+        "name": "4. 驱动",
+        "verdict": "PASS",
+        "detail": "已安装 8 个驱动，打印机驱动引用正常"
+      },
+      {
+        "name": "5. 网络配置",
+        "verdict": "PASS",
+        "detail": "网络为专用/域配置，共享可用"
+      },
+      {
+        "name": "6. 防火墙规则",
+        "verdict": "PASS",
+        "detail": "共享防火墙规则已启用（32 条）"
+      },
+      {
+        "name": "7. 网络发现",
+        "verdict": "PASS",
+        "detail": "网络发现服务运行正常"
+      },
+      {
+        "name": "8. 注册表策略",
+        "verdict": "PASS",
+        "detail": "打印相关策略正常"
+      },
+      {
+        "name": "9. 端口",
+        "verdict": "PASS",
+        "detail": "11 个端口（其中 0 个 TCP/IP）"
+      },
+      {
+        "name": "10. 队列",
+        "verdict": "PASS",
+        "detail": "打印队列空闲"
+      },
+      {
+        "name": "12. 打印事件",
+        "verdict": "WARN",
+        "detail": "近 4 条打印事件中有 4 条错误/严重（EventID：372、372、372、372）"
+      }
+    ]
+  },
+  {
+    "timestamp": "2026-12-09 19:29:18",
+    "overall": "WARN",
+    "counts": {
+      "PASS": 10,
+      "WARN": 1,
+      "FAIL": 0,
+      "UNKNOWN": 0
+    },
+    "layers": [
+      {
+        "name": "1. Spooler 服务",
+        "verdict": "PASS",
+        "detail": "Print Spooler 正在运行"
+      },
+      {
+        "name": "2. 依赖服务",
+        "verdict": "PASS",
+        "detail": "核心依赖运行正常"
+      },
+      {
+        "name": "3. 打印机清单",
+        "verdict": "PASS",
+        "detail": "检测到 2 台打印机，端口绑定正常"
+      },
+      {
+        "name": "4. 驱动",
+        "verdict": "PASS",
+        "detail": "已安装 8 个驱动，打印机驱动引用正常"
+      },
+      {
+        "name": "5. 网络配置",
+        "verdict": "PASS",
+        "detail": "网络为专用/域配置，共享可用"
+      },
+      {
+        "name": "6. 防火墙规则",
+        "verdict": "PASS",
+        "detail": "共享防火墙规则已启用（32 条）"
+      },
+      {
+        "name": "7. 网络发现",
+        "verdict": "PASS",
+        "detail": "网络发现服务运行正常"
+      },
+      {
+        "name": "8. 注册表策略",
+        "verdict": "PASS",
+        "detail": "打印相关策略正常"
+      },
+      {
+        "name": "9. 端口",
+        "verdict": "PASS",
+        "detail": "11 个端口（其中 0 个 TCP/IP）"
+      },
+      {
+        "name": "10. 队列",
+        "verdict": "PASS",
+        "detail": "打印队列空闲"
+      },
+      {
+        "name": "12. 打印事件",
+        "verdict": "WARN",
+        "detail": "近 4 条打印事件中有 4 条错误/严重（EventID：372、372、372、372）"
+      }
+    ]
+  }
+]

@@ -9,6 +9,7 @@
 from typing import List, Dict, Any
 
 from core.actions import get_action_by_id
+from core.models import VERDICT_INFO
 
 # 问答树：节点ID -> {title, question, yes, no} 或 {is_conclusion: True}
 DECISION_TREE: Dict[str, Dict[str, Any]] = {
@@ -148,12 +149,12 @@ def build_recommendations(role: str = "unknown", layers: List[Any] = None) -> Li
     if role == "printer_host":
         steps.append({
             "step": "你是打印主机：确认打印机已共享（打印机属性 → 共享此打印机）。",
-            "verdict": "INFO", "layer": "角色建议", "action_id": None, "action_name": "",
+            "verdict": VERDICT_INFO, "layer": "角色建议", "action_id": None, "action_name": "",
         })
     elif role == "client":
         steps.append({
             "step": "你是客户机：用 \\\\主机名\\打印机名 重新连接，或在「UNC 映射」建 Local Port。",
-            "verdict": "INFO", "layer": "角色建议", "action_id": None, "action_name": "",
+            "verdict": VERDICT_INFO, "layer": "角色建议", "action_id": None, "action_name": "",
         })
     return steps
 

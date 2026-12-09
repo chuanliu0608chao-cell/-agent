@@ -1,0 +1,14 @@
+{
+  "name": "printer-agent-electron",
+  "version": "5.0.0",
+  "private": true,
+  "description": "打印机排障 Agent 的 Electron 桌面壳，复用现有 Python Bridge",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "start:debug": "electron . --devtools"
+  },
+  "devDependencies": {
+    "electron": "^44.7.0"
+  }
+}

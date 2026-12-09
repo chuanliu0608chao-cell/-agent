@@ -66,7 +66,32 @@ demo/
 /_test_*.py
 /_verify_*.py
 
+# ---- 前端依赖与探测临时产物（不入库）----
+electron/node_modules/
+docs/_pyc_*.json
+
+# ---- 第三方便携工具（体积大，只留本机，不入库；由 core/bundled_tools.py 探测）----
+tools/AllDup/
+tools/ChipGenius/
+tools/DiskGenius/
+tools/HDTunePro/
+tools/InternetTest/
+tools/MangoDisk/
+tools/PrintSpoolerRepair/
+tools/Speedtest/
+tools/UsbTreeView/
+tools/Win11EasySet/
+tools/WinErrLookup/
+tools/WindowsUpdatePause/
+tools/WizTree/
+tools/everything/
+tools/hwcheck/
+
 # ---- 覆盖率工具产物 ----
 .coverage
 .coverage.*
 htmlcov/
+
+# ---- 测试运行时生成的临时文件 ----
+tests/_sp_*.pdf
+tests/_sp_*.txt

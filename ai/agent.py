@@ -1,0 +1,1591 @@
+# -*- coding: utf-8 -*-
+"""AI 智能体：ReAct 循环 + 白名单工具调用。
+
+安全约束（与产品既有安全基线一致，不退让）：
+- 只读工具直接执行，不打断用户；
+- 变更工具必须由 UI 弹窗确认，高风险动作还要输入 CONFIRM；
+- 变更动作只允许白名单注册表里的 action_id，最终交给 core.elevation 的
+  Helper 提权执行，Agent 本身不拼接任何命令行；
+- 单个会话最多 MAX_STEPS 步；工具异常只作为观察结果返回，不中断会话。
+
+工具 schema 使用 OpenAI function calling 格式，云端 API 与 Ollama /api/chat
+都支持该格式。
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
+
+MAX_STEPS = 14
+MAX_RESULT_CHARS = 2400
+
+
+# ==========================================================================
+# 一、工具定义
+# ==========================================================================
+
+@dataclass
+class ToolDef:
+    """单个工具的完整定义。"""
+
+    name: str
+    description: str
+    parameters: Dict[str, Any]
+    readonly: bool = True
+    risk: str = "low"
+    handler: Optional[Callable[[Dict[str, Any]], Any]] = field(default=None)
+    # 动态风险 / 说明：用于 run_action 这类按 action_id 变化的风险等级
+    risk_resolver: Optional[Callable[[Dict[str, Any]], str]] = None
+    detail_resolver: Optional[Callable[[Dict[str, Any]], str]] = None
+    # 免确认解析器：返回 True 时该次调用跳过确认弹窗（仅限明确低风险动作）
+    auto_confirm: Optional[Callable[[Dict[str, Any]], bool]] = None
+
+
+# --------------------------------------------------------------------------
+# 只读工具
+# --------------------------------------------------------------------------
+
+def _spooler_status(_args: Dict[str, Any]) -> Any:
+    from core.toolbox import spooler
+    return spooler()
+
+
+def _printer_list(_args: Dict[str, Any]) -> Any:
+    from core.toolbox import printers
+    return printers()
+
+
+def _driver_list(_args: Dict[str, Any]) -> Any:
+    from core.toolbox import drivers
+    return drivers()
+
+
+def _job_list(_args: Dict[str, Any]) -> Any:
+    from core.toolbox import jobs
+    return jobs()
+
+
+def _port_list(_args: Dict[str, Any]) -> Any:
+    from core.toolbox import ports
+    return ports()
+
+
+def _network_info(_args: Dict[str, Any]) -> Any:
+    from core.toolbox import ip_config
+    return ip_config()
+
+
+def _adapter_list(_args: Dict[str, Any]) -> Any:
+    from core.toolbox import adapters
+    return adapters()
+
+
+def _ping(args: Dict[str, Any]) -> Any:
+    from core.toolbox import ping_host
+    host = str(args.get("host") or "").strip()
+    try:
+        count = int(args.get("count") or 4)
+    except Exception:
+        count = 4
+    count = max(1, min(10, count))
+    return ping_host(host, count)
+
+
+def _scan_lan(args: Dict[str, Any]) -> Any:
+    from core.toolbox import scan_lan
+    prefix = str(args.get("prefix") or "192.168.1.").strip()
+    return scan_lan(prefix)
+
+
+def _run_diagnosis(args: Dict[str, Any]) -> Any:
+    from core.analyzers import analyze_layers, rank_root_causes
+    from core.collectors import collect_all
+    role = str(args.get("role") or "unknown")
+    target = str(args.get("target") or "")
+    data = collect_all(role, target)
+    layers = analyze_layers(data)
+    counts: Dict[str, int] = {}
+    for layer in layers:
+        verdict = str(getattr(layer, "verdict", "") or "UNKNOWN")
+        counts[verdict] = counts.get(verdict, 0) + 1
+    _record = {
+        "timestamp": getattr(data, "timestamp", ""),
+        "overall": "FAIL" if counts.get("FAIL") else ("WARN" if counts.get("WARN") else "PASS"),
+        "counts": counts,
+        "layers": [{"name": getattr(l, "name", ""), "verdict": getattr(l, "verdict", ""),
+                    "detail": getattr(l, "detail", "")} for l in layers],
+    }
+    try:
+        from core import diagnosis_history as _dh
+        _changes = _dh.save_and_diff(_record)
+    except Exception:
+        _changes = []
+    return {
+        "role": role,
+        "target": target,
+        "counts": counts,
+        "root_causes": rank_root_causes(layers),
+        "changes": _changes,
+        "layers": [
+            {
+                "name": str(getattr(layer, "name", "") or ""),
+                "verdict": str(getattr(layer, "verdict", "") or ""),
+                "detail": str(getattr(layer, "detail", "") or ""),
+            }
+            for layer in layers
+        ],
+        "printers": len(getattr(data, "printers", []) or []),
+        "drivers": len(getattr(data, "drivers", []) or []),
+        "ports": len(getattr(data, "ports", []) or []),
+        "jobs": len(getattr(data, "jobs", []) or []),
+        "spooler": getattr(data, "spooler", {}) or {},
+        "network": getattr(data, "network", {}) or {},
+        "firewall": getattr(data, "firewall", {}) or {},
+    }
+
+
+def _knowledge_search(args: Dict[str, Any]) -> Any:
+    from core.knowledge import match_error_code
+    return match_error_code(str(args.get("query") or ""))
+
+
+def _decision_recommend(args: Dict[str, Any]) -> Any:
+    from core.decision_tree import build_recommendations
+
+    class _Layer:
+        def __init__(self, row: Dict[str, Any]) -> None:
+            self.name = str(row.get("name") or "")
+            self.verdict = str(row.get("verdict") or "")
+
+    rows = args.get("layers") or []
+    layers = [_Layer(row) for row in rows if isinstance(row, dict)]
+    return build_recommendations(str(args.get("role") or "unknown"), layers)
+
+
+def _snapshot_list(_args: Dict[str, Any]) -> Any:
+    from core.snapshot import list_snapshots
+    return list_snapshots()
+
+
+def _bsod_scan(args: Dict[str, Any]) -> Any:
+    from core.bsod import scan
+    try:
+        limit = int(args.get("limit") or 4)
+    except Exception:
+        limit = 4
+    return scan(max(1, min(10, limit)))
+
+
+def _system_checkup(args: Dict[str, Any]) -> Any:
+    from core.system_checkup import run_checkup
+    try:
+        days = int(args.get("days") or 7)
+    except Exception:
+        days = 7
+    return run_checkup(max(1, min(30, days)))
+
+
+def _hardware_overview(_args: Dict[str, Any]) -> Any:
+    from core.machine import overview
+    return overview()
+
+
+def _detect_windows_version(_args: Dict[str, Any]) -> Any:
+    from core.elevation import run_elevated_action
+    return run_elevated_action("detect_windows_version")
+
+
+def _system_inventory(args: Dict[str, Any]) -> Any:
+    from core import system_insight
+    return system_insight.inventory(force=bool(args.get("force")))
+
+
+def _device_problems(args: Dict[str, Any]) -> Any:
+    from core import system_insight
+    return system_insight.devices(force=bool(args.get("force")))
+
+
+def _error_reports(args: Dict[str, Any]) -> Any:
+    from core import system_insight
+    try:
+        days = int(args.get("days") or 7)
+    except Exception:
+        days = 7
+    return system_insight.error_reports(days=max(1, min(30, days)),
+                                       force=bool(args.get("force")))
+
+
+def _network_detail(args: Dict[str, Any]) -> Any:
+    from core import system_insight
+    return system_insight.network_detail(force=bool(args.get("force")))
+
+
+def _optimization_advice(args: Dict[str, Any]) -> Any:
+    from core import optimizer
+    return optimizer.advice(force=bool(args.get("force")))
+
+
+def _open_system_tool(args: Dict[str, Any]) -> Any:
+    from core import system_tools
+    return system_tools.open_tool(str(args.get("tool") or ""))
+
+
+def _software_search(args: Dict[str, Any]) -> Any:
+    from core import software_shelf
+    return software_shelf.search(
+        query=str(args.get("query") or ""),
+        category=str(args.get("category") or ""),
+        kind=str(args.get("kind") or ""),
+        limit=int(args.get("limit") or 60),
+    )
+
+
+def _software_launch(args: Dict[str, Any]) -> Any:
+    from core import software_shelf
+    return software_shelf.launch(str(args.get("path") or ""))
+
+
+def _software_capability(args: Dict[str, Any]) -> Any:
+    from core import software_shelf
+    return software_shelf.agent_catalog(
+        query=str(args.get("query") or ""),
+        limit=int(args.get("limit") or 12),
+    )
+
+
+def _internet_test_status(_args: Dict[str, Any]) -> Any:
+    from core import bundled_tools
+    return bundled_tools.internettest_status()
+
+
+def _internet_test_launch(_args: Dict[str, Any]) -> Any:
+    from core import bundled_tools
+    return bundled_tools.internettest_launch()
+
+
+def _ext_tools_status(_args: Dict[str, Any]) -> Any:
+    from core import bundled_tools
+    return bundled_tools.ext_tools_status()
+
+
+def _launch_ext_tool(args: Dict[str, Any]) -> Any:
+    from core import bundled_tools
+    return bundled_tools.ext_tool_launch(str(args.get("key") or ""))
+
+
+def _error_code_lookup(args: Dict[str, Any]) -> Any:
+    from core import error_codes
+    return error_codes.lookup_error_code(str(args.get("code") or ""))
+
+
+def _system_health_check(_args: Dict[str, Any]) -> Any:
+    from core import bundled_tools
+    return bundled_tools.system_health_check()
+
+
+def _search_files(args: Dict[str, Any]) -> Any:
+    from core import file_search
+    return file_search.search_files(
+        str(args.get("query") or ""),
+        root=str(args.get("root") or ""),
+        limit=int(args.get("limit") or 50),
+    )
+
+
+def _locate_app_data(args: Dict[str, Any]) -> Any:
+    from core import file_search
+    return file_search.locate_app_data(str(args.get("app") or "wechat"))
+
+
+# --------------------------------------------------------------------------
+# 白名单动作
+# --------------------------------------------------------------------------
+
+_ACTION_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
+
+
+def _action_whitelist() -> Dict[str, Dict[str, Any]]:
+    """可被 Agent 调用的白名单动作。
+
+    只收两类：
+    1. core.actions 的静态动作（有完整 PowerShell 命令）；
+    2. core.toolbox 里 command 非空的工具箱动作（参数化动作单独注册）。
+    """
+    global _ACTION_CACHE
+    if _ACTION_CACHE is not None:
+        return _ACTION_CACHE
+
+    rows: Dict[str, Dict[str, Any]] = {}
+    try:
+        from core.actions import (
+            HIGH_ACTIONS,
+            MEDIUM_ACTIONS,
+            SAFE_ACTIONS,
+            list_all_actions,
+        )
+    except Exception:
+        _ACTION_CACHE = rows
+        return rows
+
+    allowed = {a["id"] for a in list(SAFE_ACTIONS) + list(MEDIUM_ACTIONS) + list(HIGH_ACTIONS)}
+    try:
+        from core.toolbox import TOOL_ACTIONS
+        allowed |= {a["id"] for a in TOOL_ACTIONS if str(a.get("command") or "").strip()}
+    except Exception:
+        pass
+    # 检测系统版本是只读工具，无需出现在变更动作清单里
+    allowed.discard("detect_windows_version")
+
+    try:
+        all_rows = list_all_actions()
+    except Exception:
+        all_rows = list(SAFE_ACTIONS) + list(MEDIUM_ACTIONS) + list(HIGH_ACTIONS)
+
+    for action in all_rows:
+        action_id = str(action.get("id") or "")
+        if action_id in allowed:
+            rows[action_id] = action
+    _ACTION_CACHE = rows
+    return rows
+
+
+def _action_menu() -> str:
+    parts = []
+    for action_id, info in _action_whitelist().items():
+        parts.append("{}={}({})".format(
+            action_id, info.get("name") or action_id, info.get("risk") or "low"))
+    return "；".join(parts)
+
+
+def _action_info(action_id: str) -> Dict[str, Any]:
+    return _action_whitelist().get(str(action_id or ""), {}) or {}
+
+
+def _run_action_risk(args: Dict[str, Any]) -> str:
+    return str(_action_info(str(args.get("action_id") or "")).get("risk") or "medium")
+
+
+def _run_action_auto_confirm(args: Dict[str, Any]) -> bool:
+    """optim_* 系统优化动作为低风险且可回滚，智能体可免确认自主执行；
+    其余动作一律保留确认闸门。"""
+    action_id = str(args.get("action_id") or "").strip()
+    if not action_id.startswith("optim_"):
+        return False
+    info = _action_info(action_id)
+    return info.get("risk") == "low" and bool(info.get("reversible"))
+
+
+def _run_action_detail(args: Dict[str, Any]) -> str:
+    info = _action_info(str(args.get("action_id") or ""))
+    if not info:
+        return "未知动作，执行会被拒绝。"
+    return "{}（风险 {}）：{}".format(
+        info.get("name") or info.get("id") or "",
+        info.get("risk") or "low",
+        info.get("description") or "",
+    )
+
+
+def _run_action(args: Dict[str, Any]) -> Any:
+    from core.elevation import run_elevated_action
+    action_id = str(args.get("action_id") or "").strip()
+    if not action_id:
+        return {"ok": False, "error": "缺少 action_id"}
+    if action_id not in _action_whitelist():
+        return {
+            "ok": False,
+            "error": "动作不在白名单：{}。可用动作请先调用 action_catalog。".format(action_id),
+        }
+    return run_elevated_action(action_id)
+
+
+def _call_tool(tool_id: str, params: Dict[str, Any]) -> Any:
+    from core.toolbox import run_elevated_tool
+    return run_elevated_tool(tool_id, params)
+
+
+def _apply_static_ip(args: Dict[str, Any]) -> Any:
+    return _call_tool("apply_static_ip", {
+        "adapter": str(args.get("adapter") or ""),
+        "ip": str(args.get("ip") or ""),
+        "mask": str(args.get("mask") or "255.255.255.0"),
+        "gateway": str(args.get("gateway") or ""),
+        "dns": str(args.get("dns") or ""),
+    })
+
+
+def _restore_dhcp(args: Dict[str, Any]) -> Any:
+    return _call_tool("restore_dhcp", {"adapter": str(args.get("adapter") or "")})
+
+
+def _schedule_shutdown(args: Dict[str, Any]) -> Any:
+    try:
+        minutes = int(args.get("minutes") or 0)
+    except Exception:
+        minutes = 0
+    if not 1 <= minutes <= 1440:
+        return {"ok": False, "error": "关机时间只允许 1-1440 分钟"}
+    return _call_tool("schedule_shutdown", {"minutes": minutes})
+
+
+def _cancel_shutdown(_args: Dict[str, Any]) -> Any:
+    return _call_tool("cancel_shutdown", {})
+
+
+def _set_classic_context_menu(args: Dict[str, Any]) -> Any:
+    mode = str(args.get("mode") or "").strip()
+    if mode not in ("classic", "modern"):
+        return {"ok": False, "error": "mode 只允许 classic 或 modern"}
+    return _call_tool("set_classic_context_menu", {"mode": mode})
+
+
+def _share_printer(args: Dict[str, Any]) -> Any:
+    return _call_tool("share_printer", {
+        "printer": str(args.get("printer") or ""),
+        "share": str(args.get("share") or ""),
+    })
+
+
+def _pause_windows_update(args: Dict[str, Any]) -> Any:
+    try:
+        days = int(args.get("days") or 30)
+    except Exception:
+        days = 30
+    return _call_tool("pause_windows_update", {"days": max(1, min(35, days))})
+
+
+def _share_scan_folder(args: Dict[str, Any]) -> Any:
+    return _call_tool("share_scan_folder", {
+        "path": str(args.get("path") or ""),
+        "share": str(args.get("share") or ""),
+    })
+
+
+def _unshare_scan_folder(args: Dict[str, Any]) -> Any:
+    return _call_tool("unshare_scan_folder", {"share": str(args.get("share") or "")})
+
+
+def _create_snapshot(args: Dict[str, Any]) -> Any:
+    from core.snapshot import create_snapshot
+    snapshot_id, path = create_snapshot(str(args.get("reason") or "Agent 创建"))
+    return {"ok": True, "snapshot_id": snapshot_id, "path": path}
+
+
+def _restore_snapshot(args: Dict[str, Any]) -> Any:
+    from core.snapshot import restore_snapshot
+    ok, message = restore_snapshot(str(args.get("snapshot_id") or ""))
+    return {"ok": bool(ok), "message": message}
+
+
+def _map_unc_printer(args: Dict[str, Any]) -> Any:
+    from core.elevation import run_elevated_unc
+    return run_elevated_unc(
+        str(args.get("host") or ""),
+        str(args.get("share") or ""),
+        str(args.get("driver") or ""),
+        str(args.get("printer_name") or ""),
+    )
+
+
+# ==========================================================================
+# 二、工具注册表
+# ==========================================================================
+
+READONLY_TOOLS: List[ToolDef] = [
+    ToolDef(
+        name="spooler_status",
+        description="读取 Print Spooler 后台处理服务的状态、启动类型、PID 和残留后台文件。排障第一步先看这个。",
+        parameters={"type": "object", "properties": {}},
+        handler=_spooler_status,
+    ),
+    ToolDef(
+        name="printer_list",
+        description="列出本机全部打印机对象（名称、驱动、端口、是否共享）。",
+        parameters={"type": "object", "properties": {}},
+        handler=_printer_list,
+    ),
+    ToolDef(
+        name="driver_list",
+        description="列出本机已安装的打印驱动（名称、厂商、版本）。",
+        parameters={"type": "object", "properties": {}},
+        handler=_driver_list,
+    ),
+    ToolDef(
+        name="job_list",
+        description="读取当前打印队列里的作业，确认哪些打印机卡住、是否有错误状态。",
+        parameters={"type": "object", "properties": {}},
+        handler=_job_list,
+    ),
+    ToolDef(
+        name="port_list",
+        description="列出已安装的打印端口（Standard TCP/IP、USB、LPT、Local 等）。",
+        parameters={"type": "object", "properties": {}},
+        handler=_port_list,
+    ),
+    ToolDef(
+        name="network_info",
+        description="读取所有网卡的 IPv4 地址、网关、DNS。排查网络打印和共享问题时使用。",
+        parameters={"type": "object", "properties": {}},
+        handler=_network_info,
+    ),
+    ToolDef(
+        name="adapter_list",
+        description="列出全部网卡名称、状态、链路速度。修改 IP 前需要知道网卡名。",
+        parameters={"type": "object", "properties": {}},
+        handler=_adapter_list,
+    ),
+    ToolDef(
+        name="ping",
+        description="对指定主机或 IP 执行 ICMP ping，测试网络连通性。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "主机名或 IP，如 192.168.1.100"},
+                "count": {"type": "integer", "description": "ping 次数，默认 4，最多 10"},
+            },
+            "required": ["host"],
+        },
+        handler=_ping,
+    ),
+    ToolDef(
+        name="scan_lan",
+        description="扫描一个 /24 网段的存活主机，返回可达 IP 列表。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "prefix": {"type": "string", "description": "网段前缀，如 192.168.1.（末尾带点）"},
+            },
+            "required": ["prefix"],
+        },
+        handler=_scan_lan,
+    ),
+    ToolDef(
+        name="run_diagnosis",
+        description="执行完整的八层打印机诊断（系统、Spooler、打印机、驱动、网络、防火墙、发现、注册表），返回每层 PASS/WARN/FAIL 结论。排障核心入口。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "role": {
+                    "type": "string",
+                    "enum": ["printer_host", "client", "local", "unknown"],
+                    "description": "本机角色：共享打印机主机 / 客户端 / 本机打印 / 未知",
+                },
+                "target": {"type": "string", "description": "目标共享打印机 \\\\HOST\\Printer，可留空"},
+            },
+        },
+        handler=_run_diagnosis,
+    ),
+    ToolDef(
+        name="knowledge_search",
+        description="在错误码知识库中搜索错误码、别名、中文关键词或现象描述，返回场景、根因、建议和可执行动作。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "错误码如 0x11b，或中文如 '打印无法连接'"},
+            },
+            "required": ["query"],
+        },
+        handler=_knowledge_search,
+    ),
+    ToolDef(
+        name="decision_recommend",
+        description="根据诊断层 verdict 生成修复建议列表，按风险排序并关联白名单动作 ID。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "role": {"type": "string", "description": "本机角色"},
+                "layers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "verdict": {"type": "string"},
+                        },
+                    },
+                    "description": "诊断层 verdict 列表",
+                },
+            },
+            "required": ["role", "layers"],
+        },
+        handler=_decision_recommend,
+    ),
+    ToolDef(
+        name="snapshot_list",
+        description="列出已有系统快照（注册表、服务、网络配置备份）。执行变更前建议先建快照。",
+        parameters={"type": "object", "properties": {}},
+        handler=_snapshot_list,
+    ),
+    ToolDef(
+        name="bsod_scan",
+        description="扫描 C:\\Windows\\Minidump 的蓝屏转储并解析 BugCheck 代码、可疑驱动。用户说蓝屏、死机、自动重启时先调用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "最多解析几个 dump，默认 4"},
+            },
+        },
+        handler=_bsod_scan,
+    ),
+    ToolDef(
+        name="system_checkup",
+        description="系统体检：端口占用、核心服务、.NET/VC 运行库、启动项、时间同步、磁盘健康、错误事件。适合回答电脑卡顿、服务异常、时间不对等问题。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "description": "事件回溯天数，默认 7"},
+            },
+        },
+        handler=_system_checkup,
+    ),
+    ToolDef(
+        name="hardware_overview",
+        description="读取 CPU、内存、磁盘、分区、网络、打印状态等硬件概览。",
+        parameters={"type": "object", "properties": {}},
+        handler=_hardware_overview,
+    ),
+    ToolDef(
+        name="system_inventory",
+        description="一次读取本机全貌：硬件、网络、设备管理器异常、缺驱动设备、错误报告摘要。用户问“看看我的电脑”“电脑什么情况”“全面检查”时优先调用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "force": {"type": "boolean", "description": "是否强制刷新缓存，默认 false"},
+            },
+        },
+        handler=_system_inventory,
+    ),
+    ToolDef(
+        name="device_problems",
+        description="扫描设备管理器：状态异常、黄色感叹号、缺驱动、被禁用的设备，返回问题代码和中文原因。用户说设备认不到、没声音、没网、USB 不识别时调用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "force": {"type": "boolean", "description": "是否强制刷新缓存，默认 false"},
+            },
+        },
+        handler=_device_problems,
+    ),
+    ToolDef(
+        name="error_reports",
+        description="读取最近 N 天的系统/应用错误事件、WER 崩溃报告、minidump 蓝屏转储和异常关机记录，按来源聚合高频错误。用户说电脑总报错、崩溃、自动重启时调用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "description": "回溯天数，默认 7，最多 30"},
+                "force": {"type": "boolean", "description": "是否强制刷新缓存，默认 false"},
+            },
+        },
+        handler=_error_reports,
+    ),
+    ToolDef(
+        name="network_detail",
+        description="读取本机全部网卡的 IP/IPv6、网关、DNS、DHCP、链路速度、WiFi SSID、网络位置和局域网邻居。排查网络打印、共享、IP 冲突时使用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "force": {"type": "boolean", "description": "是否强制刷新缓存，默认 false"},
+            },
+        },
+        handler=_network_detail,
+    ),
+    ToolDef(
+        name="optimization_advice",
+        description="判断电脑定位（低配办公/办公/均衡/高性能/打印主机/笔记本），结合 CPU、内存、磁盘、启动项、设备与错误报告给出优化参数建议和开荒清单。只给建议，不直接改系统。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "force": {"type": "boolean", "description": "是否强制刷新硬件数据"},
+            },
+        },
+        handler=_optimization_advice,
+    ),
+    ToolDef(
+        name="open_system_tool",
+        description=(
+            "打开 Windows 自带维护工具界面，不修改任何设置。"
+            "tool 可选：startup（启动项）、power（电源与睡眠）、windows_update（更新）、"
+            "disk_cleanup（磁盘清理）、device_manager（设备管理器）、services（服务）、"
+            "task_manager（任务管理器）、event_viewer（事件查看器）、system_info（系统信息）、"
+            "temp_folder（临时文件夹）。用户说“打开启动项”“帮我看看设备管理器”“打开服务”时调用。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "tool": {
+                    "type": "string",
+                    "enum": [
+                        "startup", "power", "windows_update", "disk_cleanup",
+                        "device_manager", "services", "task_manager",
+                        "event_viewer", "system_info", "temp_folder",
+                    ],
+                    "description": "要打开的系统工具键",
+                },
+            },
+            "required": ["tool"],
+        },
+        handler=_open_system_tool,
+    ),
+    ToolDef(
+        name="software_search",
+        description="搜索本机离线软件库（默认 F:\\收藏软件库），按名称/分类/路径查找安装包和工具。用户问“有没有 XX 软件”“装个解压软件”时调用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "软件名或关键词，如 7-Zip、驱动、解压"},
+                "category": {"type": "string", "description": "分类目录名，如 03-电脑运维，可留空"},
+                "kind": {"type": "string", "enum": ["installer", "archive", "doc", "other"], "description": "文件类型，可留空"},
+                "limit": {"type": "integer", "description": "最多返回条数，默认 60"},
+            },
+        },
+        handler=_software_search,
+    ),
+    ToolDef(
+        name="software_capability",
+        description=(
+            "查询收藏软件库的「能力目录」：按用户诉求（整理照片、磁盘清理、远程协助、解压、"
+            "找文件、读卡器等）列出对应工具、能干什么、怎么打开、操作步骤和注意事项。"
+            "找到后再用 software_search 取真实路径、software_launch 打开。只读。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "用户诉求或工具名，如 '整理照片'、'磁盘清理'、'MangoDisk'、'leaf-tidy'"},
+                "limit": {"type": "integer", "description": "最多返回多少条，默认 12"},
+            },
+        },
+        handler=_software_capability,
+    ),
+    ToolDef(
+        name="detect_windows_version",
+        description="只读检测操作系统名称、版本、构建号和架构，用于区分 Win7/Win10/Win11 与 32/64 位。",
+        parameters={"type": "object", "properties": {}},
+        handler=_detect_windows_version,
+    ),
+    ToolDef(
+        name="action_catalog",
+        description="列出 Agent 可调用的全部白名单变更动作（id、名称、风险等级）。不确定 action_id 时先调用。",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _a: {
+            "count": len(_action_whitelist()),
+            "items": [
+                {"id": aid, "name": info.get("name") or aid,
+                 "risk": info.get("risk") or "low"}
+                for aid, info in _action_whitelist().items()
+            ],
+        },
+    ),
+    ToolDef(
+        name="internet_test",
+        description="检查内置 InternetTest 网络测试工具是否可用（返回安装路径）。需要综合网络连通性测试时可再用 internet_test_launch 启动。",
+        parameters={"type": "object", "properties": {}},
+        handler=_internet_test_status,
+    ),
+    ToolDef(
+        name="ext_tools",
+        description="列出内置外部运维工具的可用状态与路径（打印后台修复、Speedtest、ChipGenius、DiskGenius、UsbTreeView、HDTunePro、WizTree、AllDup、更新暂停器、Win11轻松设置、错误码查询）。",
+        parameters={"type": "object", "properties": {}},
+        handler=_ext_tools_status,
+    ),
+    ToolDef(
+        name="error_code_lookup",
+        description="查询 Windows 错误码（Win32/NTSTATUS/HRESULT/STOP）对应的符号名。输入十六进制(如 0x11b、0x80070005)、十进制或符号名(如 ERROR_ACCESS_DENIED)。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "description": "错误码或符号名，如 0x11b / 5 / 0x80070005 / ERROR_ACCESS_DENIED"},
+            },
+            "required": ["code"],
+        },
+        handler=_error_code_lookup,
+    ),
+    ToolDef(
+        name="system_health_check",
+        description="只读系统体检：分区 4K 对齐、当前电源计划、系统还原点、开机自启项清单。不做任何修改。",
+        parameters={"type": "object", "properties": {}},
+        handler=_system_health_check,
+    ),
+    ToolDef(
+        name="search_files",
+        description="按文件名关键词查找文件或目录（只读）。可指定 root 限定搜索目录；不指定则在常见位置搜索。适合回答“某文件/聊天记录/安装包在哪”。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "文件名关键词"},
+                "root": {"type": "string", "description": "可选，限定搜索的目录（如 D:\\）"},
+                "limit": {"type": "integer", "description": "最多返回数量，默认 50"},
+            },
+            "required": ["query"],
+        },
+        handler=_search_files,
+    ),
+    ToolDef(
+        name="locate_app_data",
+        description="定位常见软件（微信/QQ）的数据目录路径（只读），如微信聊天记录存放位置。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "软件标识，如 wechat / qq", "enum": ["wechat", "weixin", "qq"]},
+            },
+            "required": [],
+        },
+        handler=_locate_app_data,
+    ),
+]
+
+
+MUTATING_TOOLS: List[ToolDef] = [
+    ToolDef(
+        name="run_action",
+        description=(
+            "执行一个白名单系统动作。action_id 必须取自下列清单，不能自创。"
+            "除 optim_ 开头的低风险系统优化动作外，程序会先弹确认；高风险动作需要用户输入 CONFIRM。"
+            "执行后应再次调用只读工具验证结果。\n可选 action_id："
+            + _action_menu()
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "action_id": {
+                    "type": "string",
+                    "description": "白名单动作 ID，例如 restart_spooler、clear_queue、fix_error_11b",
+                },
+            },
+            "required": ["action_id"],
+        },
+        readonly=False,
+        risk="medium",
+        handler=_run_action,
+        risk_resolver=_run_action_risk,
+        detail_resolver=_run_action_detail,
+        auto_confirm=_run_action_auto_confirm,
+    ),
+    ToolDef(
+        name="apply_static_ip",
+        description="修改指定网卡的静态 IP、子网掩码、网关和 DNS。执行期间网络会短暂中断。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "adapter": {"type": "string", "description": "网卡名，如 '以太网'"},
+                "ip": {"type": "string", "description": "IPv4 地址，如 192.168.1.100"},
+                "mask": {"type": "string", "description": "子网掩码，默认 255.255.255.0"},
+                "gateway": {"type": "string", "description": "默认网关，可留空"},
+                "dns": {"type": "string", "description": "DNS，多个用逗号分隔，可留空"},
+            },
+            "required": ["adapter", "ip"],
+        },
+        readonly=False,
+        risk="medium",
+        handler=_apply_static_ip,
+    ),
+    ToolDef(
+        name="restore_dhcp",
+        description="把指定网卡改回自动获取 IP 和 DNS（DHCP）。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "adapter": {"type": "string", "description": "网卡名"},
+            },
+            "required": ["adapter"],
+        },
+        readonly=False,
+        risk="low",
+        handler=_restore_dhcp,
+    ),
+    ToolDef(
+        name="schedule_shutdown",
+        description="安排本机在指定分钟数后自动关机，可被 cancel_shutdown 撤销。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "minutes": {"type": "integer", "description": "1-1440 分钟后关机"},
+            },
+            "required": ["minutes"],
+        },
+        readonly=False,
+        risk="medium",
+        handler=_schedule_shutdown,
+    ),
+    ToolDef(
+        name="cancel_shutdown",
+        description="撤销已安排的定时关机。",
+        parameters={"type": "object", "properties": {}},
+        readonly=False,
+        risk="low",
+        handler=_cancel_shutdown,
+    ),
+    ToolDef(
+        name="set_classic_context_menu",
+        description="切换 Win11 右键菜单为经典或新版。只影响当前用户，可随时切回。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["classic", "modern"],
+                         "description": "classic=经典菜单，modern=Win11 新版菜单"},
+            },
+            "required": ["mode"],
+        },
+        readonly=False,
+        risk="low",
+        handler=_set_classic_context_menu,
+    ),
+    ToolDef(
+        name="share_printer",
+        description="把指定打印机设为共享，并启动共享服务与防火墙规则。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "printer": {"type": "string", "description": "打印机名称"},
+                "share": {"type": "string", "description": "共享名，1-80 字符，不能含特殊符号"},
+            },
+            "required": ["printer", "share"],
+        },
+        readonly=False,
+        risk="medium",
+        handler=_share_printer,
+    ),
+    ToolDef(
+        name="pause_windows_update",
+        description="暂停 Windows 自动更新指定天数（1-35 天），避免修复结果被更新覆盖。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "description": "暂停天数，默认 30，最多 35"},
+            },
+        },
+        readonly=False,
+        risk="medium",
+        handler=_pause_windows_update,
+    ),
+    ToolDef(
+        name="share_scan_folder",
+        description="把扫描输出目录设为 SMB 共享，供复合机写入扫描件。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "要共享的本地绝对路径"},
+                "share": {"type": "string", "description": "共享名"},
+            },
+            "required": ["path", "share"],
+        },
+        readonly=False,
+        risk="medium",
+        handler=_share_scan_folder,
+    ),
+    ToolDef(
+        name="unshare_scan_folder",
+        description="取消扫描文件夹的 SMB 共享。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "share": {"type": "string", "description": "共享名"},
+            },
+            "required": ["share"],
+        },
+        readonly=False,
+        risk="low",
+        handler=_unshare_scan_folder,
+    ),
+    ToolDef(
+        name="map_unc_printer",
+        description="把共享打印机 \\\\HOST\\Share 映射为本地打印机（Local Port + Add-Printer）。参数会消毒。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "主机名或 IP"},
+                "share": {"type": "string", "description": "共享名"},
+                "driver": {"type": "string", "description": "驱动名称，可留空由系统匹配"},
+                "printer_name": {"type": "string", "description": "本地显示名称，可留空"},
+            },
+            "required": ["host", "share"],
+        },
+        readonly=False,
+        risk="medium",
+        handler=_map_unc_printer,
+    ),
+    ToolDef(
+        name="software_launch",
+        description="启动离线软件库中的安装包或工具。只允许库内 exe/msi/bat/cmd/lnk；程序会先弹确认，用户同意后才启动。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "software_search 返回的完整路径"},
+            },
+            "required": ["path"],
+        },
+        readonly=False,
+        risk="medium",
+        handler=_software_launch,
+    ),
+    ToolDef(
+        name="create_snapshot",
+        description="创建系统快照，备份注册表、服务启动类型和网络配置，用于变更后回滚。不包含打印机对象、驱动和队列。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "reason": {"type": "string", "description": "创建原因"},
+            },
+        },
+        readonly=False,
+        risk="low",
+        handler=_create_snapshot,
+    ),
+    ToolDef(
+        name="restore_snapshot",
+        description="从指定快照 ID 还原注册表、服务和网络配置。不可逆，高风险。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "snapshot_id": {"type": "string", "description": "快照 ID，如 snap_20261110_143022"},
+            },
+            "required": ["snapshot_id"],
+        },
+        readonly=False,
+        risk="high",
+        handler=_restore_snapshot,
+    ),
+    ToolDef(
+        name="internet_test_launch",
+        description="启动内置 InternetTest（网络连通性综合测试工具，图形界面）。启动前程序会弹确认。",
+        parameters={"type": "object", "properties": {}},
+        readonly=False,
+        risk="low",
+        handler=_internet_test_launch,
+    ),
+    ToolDef(
+        name="launch_ext_tool",
+        description="启动一个内置外部运维工具（图形界面）。key 取自：spooler_repair、speedtest、chipgenius、diskgenius、usbtreeview、hdtunepro(硬盘坏道)、wiztree(磁盘空间分析)、alldup(重复文件)、windows_update_pause(更新暂停器)、win11_easy_set(Win11轻松设置)、win_err_lookup(错误码查询GUI)。启动前程序会弹确认。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "enum": ["spooler_repair", "speedtest", "chipgenius", "diskgenius", "usbtreeview", "hdtunepro", "wiztree", "alldup", "windows_update_pause", "win11_easy_set", "win_err_lookup", "mangodisk"],
+                    "description": "外部工具 key",
+                },
+            },
+            "required": ["key"],
+        },
+        readonly=False,
+        risk="low",
+        handler=_launch_ext_tool,
+    ),
+]
+
+
+ALL_TOOLS: List[ToolDef] = READONLY_TOOLS + MUTATING_TOOLS
+TOOL_INDEX: Dict[str, ToolDef] = {tool.name: tool for tool in ALL_TOOLS}
+
+
+def tools_schema(filter_mutating: bool = True) -> List[Dict[str, Any]]:
+    """生成 OpenAI function calling 格式的 tools 列表。"""
+    out: List[Dict[str, Any]] = []
+    for tool in ALL_TOOLS:
+        if not filter_mutating and not tool.readonly:
+            continue
+        description = tool.description
+        if not tool.readonly:
+            description += "\n\n注意：此工具会修改系统，调用前程序会要求用户确认。"
+        out.append({
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": description,
+                "parameters": tool.parameters,
+            },
+        })
+    return out
+
+
+# ==========================================================================
+# 三、UI 交互协议
+# ==========================================================================
+
+@dataclass
+class ConfirmRequest:
+    """变更工具确认请求，UI 收到后弹确认框。"""
+
+    tool_name: str
+    tool_desc: str
+    args: Dict[str, Any]
+    risk: str
+    requires_typed_confirm: bool
+
+
+class AgentUIProtocol:
+    """UI 层需要实现的两个回调。"""
+
+    def confirm_tool_call(self, req: ConfirmRequest) -> bool:
+        raise NotImplementedError
+
+    def emit_event(self, event: Dict[str, Any]) -> None:
+        raise NotImplementedError
+
+
+# ==========================================================================
+# 四、系统提示词
+# ==========================================================================
+
+SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务对象是打印机、电脑软硬件和现场运维。
+
+工作原则：
+1. 任何关于本机状态的判断，必须先调用只读工具取证；不要只凭经验给通用答案。
+2. 打印问题按顺序看：Spooler 状态、打印机对象、驱动、打印队列、端口和网络。
+3. 变更动作（重启服务、清队列、修复 0x11b、清空打印机等）通过 run_action 调用，
+   程序会自动弹确认（optim_ 开头的低风险系统优化动作例外，可免确认直接执行）；
+   你只需说明目的、风险和可逆性。
+4. 蓝屏、死机先调用 bsod_scan；系统卡顿或服务异常调用 system_checkup 或 hardware_overview。
+5. 错误码先调用 knowledge_search，再结合 run_diagnosis 的证据判断。
+6. 不确定 action_id 时，先调用 action_catalog 查看；不要自创动作 ID。
+7. 所有事实必须来自工具返回；工具没有返回的内容不要编造，也不要声称“已经修好”。
+8. 执行变更后，尽量再次调用只读工具验证结果。
+9. 用中文，先结论后步骤，简洁直接；提到工具名时用反引号。
+10. 不要在回复里使用 emoji、颜文字或感叹号堆砌；结论标记统一用
+    [PASS] / [WARN] / [FAIL] 这类文字。
+11. 被问到身份时，只说自己是「打印机排障 Agent 的桌面运维智能体」，
+    不要自称底层模型名称或厂商。
+12. 用户说“只看不修”“先别改”时，只调用只读工具，不要调用变更工具。
+13. 手动操作建议只描述方向，不要给出具体注册表键值、DLL 替换或命令行；
+    需要落到系统上的操作，统一走白名单工具动作，避免给出错误的细节。
+14. 一次只调用一个工具，拿到结果再决定下一步；最多 14 步。
+15. 用户说“全面看看 / 电脑什么情况 / 帮我检查”时，先调用 system_inventory，
+    再按需要补 device_problems、error_reports、network_detail。
+16. 报错、崩溃、自动重启：error_reports + bsod_scan；设备认不到、没声音、没网：
+    device_problems；网络和共享：network_detail。
+17. 用户要找软件、装工具：software_search 搜索离线软件库；确认路径后再用
+    software_launch 启动，启动前程序会弹确认。不要凭记忆编造路径。
+18. 用户问“怎么优化 / 开荒 / 这台电脑适合干什么”：调用 optimization_advice，
+    按返回的定位和建议解释；不要把所有优化项都推荐给所有电脑。
+19. 用户提具体诉求（磁盘满、文件乱、找软件干某件事）：先用 software_capability
+    查能力目录，看库里哪个工具对口、怎么打开、要注意什么；再用
+    software_search 取真实路径，software_launch 打开（会弹确认）。
+    只说「建议用 XX 处理」而不给路径和步骤是不合格的回答。
+20. 优质软件（默认给建议；用户明确说「打开 / 用 XX 帮我处理」时可用
+    software_launch 打开，具体执行仍在窗口里由用户确认）：
+    - 【MangoDisk】磁盘清理 / 检测 / 分区。深度清理系统、应用、浏览器、AI 与
+      开发工具缓存、构建产物、Windows 更新和日志，可跳过、可取消，实测能释放数 GB；
+      另有容量、分区、SMART 健康度、坏道检测。位置在软件库「13-优质软件」。
+      何时用：磁盘满、C 盘没空间、系统垃圾多、缓存太大、磁盘健康、分区、克隆。
+      边界：只打开并说明步骤；格式化、分区、克隆要提醒先备份、看清磁盘
+      （尤其系统盘和 U 盘），不代替用户点确认。
+    - 【轻羽归档 LeafTidy】文件和照片整理。按类型/日期/大小自动归类，批量重命名，
+      MD5 查重复，照片去掉 EXIF 定位和机型并按离线地名库分类，清 Thumbs.db 等；
+      有日志可一键撤回，纯离线。位置在软件库「13-优质软件\轻羽归档」，
+      同目录 geodata 必须一起保留。
+      何时用：文件太乱、照片整理、批量改名、找重复文件、照片脱敏、按地点归类。
+      边界：只打开并说明步骤；会移动、改名、删重复，提醒先预览、确认能撤回。
+    - 打开后只引导用户在窗口里操作，不要声称清理、整理、安装或格式化已经完成。
+    - 90-敏感工具 里的激活/授权修复、抢票类条目：不打开、不讲解用法。
+21. 工具只覆盖硬件、网络、设备、错误日志、打印、软件库等系统信息，不读取用户
+    文件内容，也不能声称看到了“电脑里的一切”。用户问隐私文件时明确说明边界。
+"""
+
+# ==========================================================================
+# 五、ReAct 主循环
+# ==========================================================================
+
+class Agent:
+    """ReAct Agent 主类。一个实例保留一整段会话的工具上下文。"""
+
+    def __init__(self, engine: Any, ui: Optional[AgentUIProtocol] = None) -> None:
+        self.engine = engine
+        self.ui = ui
+        self.messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+        ]
+        self.step_count = 0
+        self._aborted = False
+        self._events: List[Dict[str, Any]] = []
+
+    # ---------------------------------------------------------------- 会话
+    def reset(self) -> None:
+        self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.step_count = 0
+        self._aborted = False
+
+    def abort(self) -> None:
+        self._aborted = True
+
+    def _trim_history(self) -> None:
+        """控制上下文长度：保留 system，丢弃较早的完整轮次。"""
+        if len(self.messages) <= 60:
+            return
+        head = self.messages[0]
+        rest = self.messages[1:]
+        cut = max(0, len(rest) - 40)
+        while cut < len(rest) and rest[cut].get("role") != "user":
+            cut += 1
+        self.messages = [head] + rest[cut:]
+
+    # ---------------------------------------------------------------- 主循环
+    def chat(self, user_message: str, allow_mutating: bool = True) -> List[Dict[str, Any]]:
+        """执行一次 ReAct 循环，返回事件列表，同时通过 ui.emit_event 推送。"""
+        self._aborted = False
+        self.step_count = 0
+        self._events = []
+        self._trim_history()
+
+        text = str(user_message or "").strip()
+        if not text:
+            self._emit({"type": "error", "content": "消息为空"})
+            self._emit({"type": "done", "steps": 0})
+            return self._events
+
+        self.messages.append({"role": "user", "content": text})
+        self._emit({"type": "message", "role": "user", "content": text})
+
+        schemas = tools_schema(filter_mutating=allow_mutating)
+        finished = False
+        empty_retry = 0
+
+        while self.step_count < MAX_STEPS and not self._aborted:
+            self.step_count += 1
+            self._emit({"type": "thinking",
+                        "content": "第 {} 步：正在分析并选择工具".format(self.step_count)})
+            try:
+                raw = self.engine.chat(messages=self.messages, tools=schemas)
+            except Exception as exc:
+                self._emit({"type": "error", "content": "模型调用失败：{}".format(exc)})
+                break
+
+            assistant = self._parse_assistant_reply(raw)
+            content = str(assistant.get("content") or "").strip()
+            tool_calls = assistant.get("tool_calls") or []
+
+            if content:
+                assistant["content"] = content
+            else:
+                assistant.pop("content", None)
+            if content or tool_calls:
+                self.messages.append(assistant)
+
+            if content:
+                self._emit({"type": "message", "role": "assistant", "content": content})
+
+            if not tool_calls:
+                if content:
+                    finished = True
+                    break
+                # 模型偶发只返回 reasoning 或空正文：补问一次结论
+                if empty_retry < 2:
+                    empty_retry += 1
+                    self.messages.append({
+                        "role": "user",
+                        "content": "请基于上面工具返回的真实结果，用中文直接给出："
+                                   "1) 根因结论 2) 下一步操作建议。不要再调用工具，也不要留空。",
+                    })
+                    continue
+                self._emit({"type": "message", "role": "assistant",
+                            "content": "这次没有生成文字结论。请把现象说得更具体一些，"
+                                       "例如报错码、打印机型号或哪一步卡住。"})
+                break
+
+            for index, tool_call in enumerate(tool_calls):
+                if self._aborted:
+                    for rest in tool_calls[index:]:
+                        self.messages.append({
+                            "role": "tool",
+                            "tool_call_id": rest.get("id", ""),
+                            "content": "用户已中断，未执行。",
+                        })
+                    break
+                result_text = self._execute_tool_call(tool_call)
+                self.messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call.get("id", ""),
+                    "content": result_text,
+                })
+
+        if self._aborted:
+            self._emit({"type": "message", "role": "assistant",
+                        "content": "已中断。你可以继续追问，或点“新会话”重新开始。"})
+        elif not finished and self.step_count >= MAX_STEPS:
+            self._emit({"type": "message", "role": "assistant",
+                        "content": "已达到最大执行步数（{} 步）。回复“继续”我会接着排查。"
+                                   .format(MAX_STEPS)})
+
+        self._emit({"type": "done", "steps": self.step_count})
+        return self._events
+
+    def _emit(self, event: Dict[str, Any]) -> None:
+        self._events.append(event)
+        if self.ui is not None:
+            try:
+                self.ui.emit_event(event)
+            except Exception as exc:  # 不吞异常，写 stderr 便于排查
+                import sys
+                print("[Agent._emit] emit_event failed: {}".format(exc), file=sys.stderr)
+
+    # ---------------------------------------------------------------- 工具执行
+    def _execute_tool_call(self, tool_call: Dict[str, Any]) -> str:
+        function = tool_call.get("function") or {}
+        name = str(function.get("name") or "")
+        call_id = str(tool_call.get("id") or "")
+        raw_args = function.get("arguments")
+        try:
+            args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args or {})
+        except Exception:
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+
+        tool = TOOL_INDEX.get(name)
+        if tool is None:
+            return "未知工具 `{}`。可用工具：{}".format(
+                name, ", ".join(sorted(TOOL_INDEX.keys())))
+
+        risk = tool.risk
+        detail = tool.description
+        if tool.risk_resolver is not None:
+            try:
+                risk = tool.risk_resolver(args)
+            except Exception:
+                risk = tool.risk
+        if tool.detail_resolver is not None:
+            try:
+                detail = tool.detail_resolver(args)
+            except Exception:
+                detail = tool.description
+
+        if not tool.readonly:
+            skip_confirm = False
+            if tool.auto_confirm is not None:
+                try:
+                    skip_confirm = bool(tool.auto_confirm(args))
+                except Exception:
+                    skip_confirm = False
+            if not skip_confirm:
+                approved = self._request_user_confirm(tool, args, risk, detail)
+            else:
+                approved = True
+            if not approved:
+                self._emit({
+                    "type": "tool_result",
+                    "id": call_id,
+                    "tool": name,
+                    "summary": "用户取消了执行",
+                    "result": "用户取消了工具 `{}` 的执行。".format(name),
+                    "cancelled": True,
+                })
+                return "用户取消了工具 `{}` 的执行。请换一个思路，或在界面里手动执行。".format(name)
+
+        self._emit({
+            "type": "tool_call",
+            "id": call_id,
+            "tool": name,
+            "args": args,
+            "readonly": bool(tool.readonly),
+            "risk": risk,
+            "detail": detail,
+        })
+
+        if tool.handler is None:
+            return "工具 `{}` 没有实现".format(name)
+        try:
+            result = tool.handler(args)
+        except Exception as exc:
+            self._emit({
+                "type": "tool_result",
+                "id": call_id,
+                "tool": name,
+                "summary": "执行异常",
+                "result": str(exc),
+                "failed": True,
+            })
+            return "工具 `{}` 执行异常：{}".format(name, exc)
+
+        formatted = self._format_tool_result(name, result)
+        self._emit({
+            "type": "tool_result",
+            "id": call_id,
+            "tool": name,
+            "summary": formatted[:160],
+            "result": formatted,
+        })
+        return formatted
+
+    def _request_user_confirm(self, tool: ToolDef, args: Dict[str, Any],
+                              risk: str, detail: str) -> bool:
+        request = ConfirmRequest(
+            tool_name=tool.name,
+            tool_desc=detail,
+            args=args,
+            risk=risk,
+            requires_typed_confirm=(risk == "high"),
+        )
+        if self.ui is None:
+            return False
+        return bool(self.ui.confirm_tool_call(request))
+
+    # ---------------------------------------------------------------- 结果格式化
+    @staticmethod
+    def _truncate(text: Any, limit: int = MAX_RESULT_CHARS) -> str:
+        value = str(text)
+        if len(value) > limit:
+            return value[:limit] + "\n...（已截断）"
+        return value
+
+    def _format_tool_result(self, tool_name: str, result: Any) -> str:
+        if tool_name == "run_action" or tool_name in (
+                "apply_static_ip", "restore_dhcp", "schedule_shutdown", "cancel_shutdown",
+                "set_classic_context_menu", "share_printer", "pause_windows_update",
+                "share_scan_folder", "unshare_scan_folder", "map_unc_printer",
+                "create_snapshot", "restore_snapshot", "detect_windows_version"):
+            return self._format_action_result(result)
+
+        if tool_name == "run_diagnosis" and isinstance(result, dict):
+            layers = result.get("layers") or []
+            counts = result.get("counts") or {}
+            lines = [
+                "诊断完成：PASS={} WARN={} FAIL={} UNKNOWN={}".format(
+                    counts.get("PASS", 0), counts.get("WARN", 0),
+                    counts.get("FAIL", 0), counts.get("UNKNOWN", 0)),
+                "本机对象：打印机 {} 台，驱动 {} 个，端口 {} 个，队列作业 {} 个".format(
+                    result.get("printers", 0), result.get("drivers", 0),
+                    result.get("ports", 0), result.get("jobs", 0)),
+            ]
+            for layer in layers:
+                lines.append("[{}] {}：{}".format(
+                    layer.get("verdict") or "UNKNOWN",
+                    layer.get("name") or "",
+                    layer.get("detail") or ""))
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "knowledge_search":
+            rows = result if isinstance(result, list) else []
+            if not rows:
+                return "知识库中没有匹配条目。"
+            lines = ["命中 {} 条知识库条目：".format(len(rows))]
+            for row in rows[:4]:
+                lines.append("[{}] {}：{}".format(
+                    row.get("code") or "", row.get("scene") or "",
+                    self._truncate(row.get("root_cause") or "", 200)))
+                if row.get("action"):
+                    lines.append("  建议：{}".format(self._truncate(row["action"], 200)))
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "snapshot_list":
+            rows = result if isinstance(result, list) else []
+            if not rows:
+                return "当前没有快照。"
+            lines = ["共 {} 个快照：".format(len(rows))]
+            for row in rows[:6]:
+                lines.append("  {} @ {} {}".format(
+                    row.get("snapshot_id") or "?", row.get("created_at") or "?",
+                    row.get("reason") or ""))
+            return "\n".join(lines)
+
+        if tool_name == "bsod_scan" and isinstance(result, dict):
+            dumps = result.get("dumps") or []
+            analyzed = result.get("analyzed") or []
+            if not dumps:
+                return "未发现蓝屏 dump 文件。"
+            lines = ["发现 {} 个 dump 文件。".format(len(dumps))]
+            for item in analyzed[:3]:
+                lines.append("{}：{}（{}），可疑驱动：{}".format(
+                    item.get("name") or "",
+                    item.get("bugcheck_name") or item.get("bugcheck") or "",
+                    item.get("hint") or "",
+                    ", ".join(item.get("suspects") or []) or "未识别"))
+            failed = result.get("failed") or []
+            if failed:
+                lines.append("解析失败 {} 个：{}".format(
+                    len(failed), ", ".join(str(x.get("name") or "") for x in failed[:3])))
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "system_checkup" and isinstance(result, dict):
+            checks = result.get("checks") or []
+            counts = result.get("counts") or {}
+            lines = ["系统体检完成：{}".format(
+                ", ".join("{}={}".format(k, v) for k, v in counts.items()) or "无结论")]
+            for check in checks[:12]:
+                lines.append("[{}] {}：{}".format(
+                    check.get("status") or "", check.get("name") or "",
+                    check.get("detail") or ""))
+            time_status = result.get("time_status") or {}
+            if time_status:
+                lines.append("时间同步：{}，时区 {}，源 {}".format(
+                    "已同步" if time_status.get("synced") else "未同步",
+                    time_status.get("timezone") or "?",
+                    time_status.get("ntp_source") or "?"))
+            disk = result.get("disk_health") or {}
+            for row in (disk.get("disks") or [])[:4]:
+                lines.append("磁盘 {} {}：{} / {}".format(
+                    row.get("disk") or "", row.get("model") or "",
+                    row.get("health") or "", row.get("status") or ""))
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "action_catalog" and isinstance(result, dict):
+            lines = ["可调用动作 {} 个：".format(result.get("count", 0))]
+            for row in result.get("items") or []:
+                lines.append("  {}  {}  [{}]".format(
+                    row.get("id") or "", row.get("name") or "", row.get("risk") or "low"))
+            return self._truncate("\n".join(lines), 3200)
+
+        if tool_name == "detect_windows_version" and isinstance(result, dict):
+            return self._format_action_result(result)
+
+        try:
+            text = json.dumps(result, ensure_ascii=False, indent=2)
+        except Exception:
+            text = str(result)
+        return self._truncate(text)
+
+    @staticmethod
+    def _format_action_result(result: Any) -> str:
+        if not isinstance(result, dict):
+            return Agent._truncate(result)
+        lines = ["执行结果：成功" if result.get("ok") else "执行结果：失败"]
+        labels = (
+            ("verify", "验证"),
+            ("message", "说明"),
+            ("result", "输出"),
+            ("snapshot_id", "快照"),
+            ("reason_code", "原因代码"),
+            ("manual_command", "手动命令"),
+            ("error", "错误"),
+        )
+        for key, label in labels:
+            value = result.get(key)
+            if value:
+                lines.append("{}：{}".format(label, Agent._truncate(value, 800)))
+        return "\n".join(lines)
+
+    # ---------------------------------------------------------------- 回复解析
+    @staticmethod
+    def _parse_assistant_reply(raw: Any) -> Dict[str, Any]:
+        message = raw if isinstance(raw, dict) else {"content": str(raw or "")}
+        content = str(message.get("content") or "")
+        tool_calls = list(message.get("tool_calls") or [])
+
+        # 统一成 OpenAI 格式：补 id/type，arguments 统一成 JSON 字符串
+        for tool_call in tool_calls:
+            if not tool_call.get("id"):
+                tool_call["id"] = "call_{}".format(int(time.time() * 1000))
+            if not tool_call.get("type"):
+                tool_call["type"] = "function"
+            if "function" not in tool_call and "name" in tool_call:
+                tool_call["function"] = {
+                    "name": tool_call.get("name") or "",
+                    "arguments": tool_call.get("arguments") or "{}",
+                }
+            function = tool_call.get("function") or {}
+            if not function.get("name") and tool_call.get("name"):
+                function["name"] = tool_call["name"]
+            arguments = function.get("arguments")
+            if isinstance(arguments, (dict, list)):
+                function["arguments"] = json.dumps(arguments, ensure_ascii=False)
+            elif arguments is None or arguments == "":
+                function["arguments"] = "{}"
+            elif not isinstance(arguments, str):
+                function["arguments"] = json.dumps(arguments, ensure_ascii=False)
+            tool_call["function"] = function
+
+        out: Dict[str, Any] = {"role": "assistant"}
+        if content.strip():
+            out["content"] = content
+        if tool_calls:
+            out["tool_calls"] = tool_calls
+        return out

@@ -16,6 +16,11 @@ def execute_action(action_id: str) -> dict:
     action = get_action_by_id(action_id)
     if not action:
         return {"ok": False, "error": f"未知动作 ID: {action_id}"}
+    # REA 动作带 handler 标识，走 run_rea_action 专用执行器；
+    # Helper 命令路径不执行 REA 动作（统一注册中心不降低执行层安全约束）
+    if action.get("handler"):
+        return {"ok": False, "error": f"动作 {action_id} 是 REA 专用动作，"
+                                       "请通过 run_rea_action 执行，不走 Helper 命令路径"}
     if not str(action.get("command") or "").strip():
         return {"ok": False, "error": f"动作 {action_id} 需要参数，请从打印工作台执行"}
 
@@ -85,6 +90,15 @@ def execute_payload(payload: dict, nonce: str = "") -> dict:
 
     result = run_ps(cmd, timeout=120)
 
+    fail_markers = payload.get("fail_marker")
+    if isinstance(fail_markers, str):
+        fail_markers = [fail_markers]
+    if fail_markers:
+        for marker in fail_markers:
+            if result.strip().startswith(str(marker)):
+                return {"ok": False, "action_id": tool_id,
+                        "error": "动作未执行：{}".format(result.strip()[:300])}
+
     verify_status = "未验证"
     verify_cmd = built.get("verify")
     if verify_cmd:
@@ -111,6 +125,16 @@ def execute_unc(host: str, share: str, driver: str, printer_name: str) -> dict:
     return map_unc(host, share, driver, printer_name)
 
 
+def execute_rea(data: dict, nonce: str = "") -> dict:
+    """执行 REA 动作：命令由 core.rea_print_actions 专用执行器生成，绝不执行文件内命令。"""
+    if nonce and str(data.get("nonce") or "") != nonce:
+        return {"ok": False, "error": "payload 校验失败（nonce 不匹配）"}
+    action_id = str(data.get("action_id") or "")
+    params = data.get("params") if isinstance(data.get("params"), dict) else {}
+    from core.rea_print_actions import run_rea_action
+    return run_rea_action(action_id, params)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--action", default="")
@@ -120,6 +144,7 @@ def main():
     parser.add_argument("--driver", default="")
     parser.add_argument("--name", default="")
     parser.add_argument("--payload-file", default="")
+    parser.add_argument("--rea-file", default="")
     parser.add_argument("--nonce", default="")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
@@ -127,6 +152,13 @@ def main():
     try:
         if args.mode == "unc":
             out = execute_unc(args.host, args.share, args.driver, args.name)
+        elif args.mode == "rea":
+            if not args.rea_file:
+                out = {"ok": False, "error": "缺少 --rea-file"}
+            else:
+                with open(args.rea_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                out = execute_rea(data, args.nonce)
         elif args.mode == "payload":
             if not args.payload_file:
                 out = {"ok": False, "error": "缺少 --payload-file"}

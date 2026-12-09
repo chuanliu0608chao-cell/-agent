@@ -62,6 +62,15 @@ def _hwcheck_exe(name: str) -> Path:
     return _tools_root() / "hwcheck" / target
 
 
+def _internettest_exe() -> Path:
+    base = _tools_root() / "InternetTest"
+    if base.is_dir():
+        for child in base.iterdir():
+            if child.suffix.lower() == ".exe" and "internettest" in child.name.lower():
+                return child
+    return base / "InternetTest.exe"
+
+
 _UMIOCR_PROC: Optional[subprocess.Popen] = None
 _UMIOCR_PID = 0
 
@@ -85,6 +94,11 @@ def _tools_available() -> Dict[str, Any]:
             "displayx": _hwcheck_exe("displayx").is_file(),
             "root": str(_tools_root() / "hwcheck"),
         },
+        "internettest": {
+            "installed": _internettest_exe().is_file(),
+            "path": str(_internettest_exe()),
+        },
+        "ext": ext_tools_status(),
     }
 
 
@@ -222,8 +236,11 @@ def umiocr_recognize(image_path: str, language: str = "简体中文",
 # ==========================================================================
 # 二、Everything（ES 服务 + /es 查询）
 # ==========================================================================
+_ES_PORTS = (8765, 80)
+
+
 def everything_running() -> bool:
-    return _port_open(8765)
+    return any(_port_open(p) for p in _ES_PORTS)
 
 
 def everything_start_service() -> Dict[str, Any]:
@@ -264,29 +281,34 @@ def everything_stop_service() -> Dict[str, Any]:
 
 
 def everything_query(query: str, limit: int = 50, timeout_s: int = 20) -> Dict[str, Any]:
+    import json as _json
+    import urllib.parse as _urlparse
+    import urllib.request as _urlreq
     exe = _everything_exe()
     if not exe.is_file():
         return {"ok": False, "error": "Everything 未解包"}
-    if not everything_running():
-        return {"ok": False, "error": "ES 服务未运行，请先启动服务"}
+    port = next((p for p in _ES_PORTS if _port_open(p)), 0)
+    if not port:
+        return {"ok": False, "error": "Everything HTTP 服务未运行；请在 Everything 选项启用 HTTP 服务器（端口 8765 或 80）"}
     query = str(query or "").strip()
     if not query:
         return {"ok": False, "error": "请输入查询内容"}
     limit = max(1, min(500, int(limit or 50)))
-    args = [str(exe), "/es", query, "/n", str(limit), "/a", "path"]
+    url = "http://127.0.0.1:{}/?search={}&json=1&path_column=1&c={}".format(
+        port, _urlparse.quote(query), limit)
     try:
-        result = subprocess.run(args, capture_output=True, text=True,
-                                timeout=timeout_s, creationflags=0x08000000)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "查询超时（{} 秒）。索引可能还在首次建立，稍后再试".format(timeout_s)}
+        with _urlreq.urlopen(url, timeout=timeout_s) as resp:
+            data = _json.loads(resp.read().decode("utf-8", "ignore") or "{}")
     except Exception as exc:
         return {"ok": False, "error": "查询失败：{}".format(exc)}
-    if result.returncode != 0:
-        tail = [line for line in (result.stderr or result.stdout or "").splitlines() if line.strip()]
-        return {"ok": False, "error": "查询失败（rc={}）：{}".format(
-            result.returncode, tail[-1] if tail else "无输出")}
-    lines = [line for line in result.stdout.splitlines() if line.strip()]
-    return {"ok": True, "query": query, "count": len(lines), "items": lines[:limit]}
+    results = data.get("results") or []
+    items = []
+    for it in results[:limit]:
+        path = str(it.get("path") or "")
+        name = str(it.get("name") or "")
+        items.append((path + "\\" + name) if path else name)
+    return {"ok": True, "query": query,
+            "count": data.get("totalResults", len(items)), "items": items}
 
 
 # ==========================================================================
@@ -345,3 +367,183 @@ def hwcheck_launch(kind: str) -> Dict[str, Any]:
         return {"ok": False, "error": "程序立即退出（代码 {}），可能缺少运行库或需管理员权限".format(
             proc.returncode)}
     return {"ok": True, "message": "{} 已启动（PID {}）".format(kind, proc.pid)}
+
+
+# ==========================================================================
+# 五、InternetTest（网络连通性测试 GUI 启动入口）
+# ==========================================================================
+def internettest_status() -> Dict[str, Any]:
+    exe = _internettest_exe()
+    return {"ok": True, "installed": exe.is_file(), "path": str(exe)}
+
+
+def internettest_launch() -> Dict[str, Any]:
+    exe = _internettest_exe()
+    if not exe.is_file():
+        return {"ok": False, "error": "InternetTest 未解包（tools/InternetTest 缺失）"}
+    try:
+        proc = subprocess.Popen(
+            [str(exe)], cwd=str(exe.parent),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except Exception as exc:
+        return {"ok": False, "error": "启动失败：{}".format(exc)}
+    time.sleep(1.0)
+    if proc.poll() is not None:
+        return {"ok": False, "error": "程序立即退出（代码 {}），可能缺少运行库或需管理员权限".format(
+            proc.returncode)}
+    return {"ok": True, "message": "InternetTest 已启动（PID {}）".format(proc.pid)}
+
+
+# ==========================================================================
+# 六、外部运维工具集（Speedtest / ChipGenius / DiskGenius / UsbTreeView / 打印后台修复）
+# tools/ 下各子目录单 exe；仅启动 GUI，不传参、不提权
+# ==========================================================================
+_EXT_TOOLS: Dict[str, Dict[str, Any]] = {
+    "spooler_repair": {
+        "name": "打印后台修复工具 PrintSpoolerRepairTool",
+        "dir": "PrintSpoolerRepair",
+        "keywords": ("spool",),
+    },
+    "speedtest": {
+        "name": "Speedtest 网络测速",
+        "dir": "Speedtest",
+        "keywords": ("speedtest",),
+    },
+    "chipgenius": {
+        "name": "ChipGenius U 盘芯片检测",
+        "dir": "ChipGenius",
+        "keywords": ("chipgenius",),
+    },
+    "diskgenius": {
+        "name": "DiskGenius 分区管理",
+        "dir": "DiskGenius",
+        "keywords": ("diskgenius",),
+    },
+    "usbtreeview": {
+        "name": "UsbTreeView USB 设备树",
+        "dir": "UsbTreeView",
+        "keywords": ("usbtree",),
+    },
+    "hdtunepro": {
+        "name": "HDTunePro 硬盘坏道检测",
+        "dir": "HDTunePro",
+        "keywords": ("hdtune",),
+    },
+    "wiztree": {
+        "name": "WizTree 磁盘空间分析",
+        "dir": "WizTree",
+        "keywords": ("wiztree",),
+    },
+    "alldup": {
+        "name": "AllDup 重复文件清理",
+        "dir": "AllDup",
+        "keywords": ("alldup",),
+    },
+    "windows_update_pause": {
+        "name": "Windows 更新暂停器",
+        "dir": "WindowsUpdatePause",
+        "keywords": ("updatepause",),
+    },
+    "win11_easy_set": {
+        "name": "Windows11 轻松设置",
+        "dir": "Win11EasySet",
+        "keywords": ("windows11",),
+    },
+    "win_err_lookup": {
+        "name": "Windows 错误代码查询",
+        "dir": "WinErrLookup",
+        "keywords": ("errorlookup",),
+    },
+    "mangodisk": {
+        "name": "MangoDisk 磁盘管理",
+        "dir": "MangoDisk",
+        "keywords": ("mangodisk",),
+    },
+}
+
+
+def _ext_tool_exe(key: str) -> Path:
+    meta = _EXT_TOOLS.get(str(key))
+    if not meta:
+        raise ValueError("未知外部工具：{}".format(key))
+    base = _tools_root() / meta["dir"]
+    if base.is_dir():
+        exes = [p for p in base.rglob("*.exe") if p.is_file()]
+        for child in exes:
+            if any(k in child.name.lower() for k in meta["keywords"]):
+                return child
+        if exes:
+            return exes[0]
+    return base / "missing.exe"
+
+
+def ext_tools_status() -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for key, meta in _EXT_TOOLS.items():
+        try:
+            exe = _ext_tool_exe(key)
+            installed = bool(exe.is_file())
+            path = str(exe)
+        except Exception:
+            installed = False
+            path = ""
+        out[key] = {"name": meta["name"], "installed": installed, "path": path}
+    return out
+
+
+def ext_tool_launch(key: str) -> Dict[str, Any]:
+    try:
+        exe = _ext_tool_exe(key)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not exe.is_file():
+        return {"ok": False, "error": "外部工具未部署：{}".format(key)}
+    try:
+        proc = subprocess.Popen(
+            [str(exe)], cwd=str(exe.parent),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except Exception as exc:
+        return {"ok": False, "error": "启动失败：{}".format(exc)}
+    time.sleep(1.0)
+    if proc.poll() is not None:
+        return {"ok": False, "error": "程序立即退出（代码 {}），可能缺少运行库或需管理员权限".format(
+            proc.returncode)}
+    return {"ok": True, "message": "{} 已启动（PID {}）".format(_EXT_TOOLS[key]["name"], proc.pid)}
+
+
+# ==========================================================================
+# 七、只读体检：4K 对齐 / 电源计划 / 系统还原 / 开机自启项
+# ==========================================================================
+def system_health_check() -> Dict[str, Any]:
+    from core.collectors import run_ps
+    cmd = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "$parts = @(Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object { "
+        "[ordered]@{ letter=[string]$_.DriveLetter; disk=[int]$_.DiskNumber; part=[int]$_.PartitionNumber; "
+        "aligned=((( [double]$_.Offset ) % 1048576) -eq 0) } }); "
+        "$power = [string](powercfg /getactivescheme); "
+        "$restore = @(Get-ComputerRestorePoint | Select-Object -First 5 | ForEach-Object { "
+        "[ordered]@{ seq=[int]$_.SequenceNumber; desc=[string]$_.Description; time=[string]$_.CreationTime } }); "
+        "$startup = @(); "
+        "foreach($k in @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run',"
+        "'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run')){ "
+        "if(Test-Path $k){ $p = Get-ItemProperty $k; $p.PSObject.Properties | "
+        "Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "
+        "$startup += [ordered]@{ source=$k; name=[string]$_.Name; cmd=[string]$_.Value } } } }; "
+        "[ordered]@{ partitions=$parts; power=$power; restore_points=$restore; "
+        "restore_point_count=@(Get-ComputerRestorePoint).Count; startup=$startup } "
+        "| ConvertTo-Json -Depth 5 -Compress"
+    )
+    raw = run_ps(cmd, timeout=40)
+    if not raw or raw.startswith("[采集失败]"):
+        return {"ok": False, "error": "体检采集失败：{}".format(raw or "无输出")}
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return {"ok": False, "error": "体检结果解析失败"}
+    parts = data.get("partitions") or []
+    data["misaligned_partitions"] = [p.get("letter") for p in parts if not p.get("aligned", True)]
+    data["ok"] = True
+    return data

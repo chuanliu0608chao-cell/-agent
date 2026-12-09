@@ -67,13 +67,15 @@ def batch_diagnosis(
         pwd = host_info.get("password", "")
         port = int(host_info.get("port") or 5985)
         if not host:
-            return {"host": "", "ok": False, "error": "empty host"}
+            return {"host": "", "ok": False, "score": 0, "error": "empty host"}
         check = check_host(host, user, pwd, port)
         if not check.get("ok") or not check.get("details"):
             return {**check, "score": 0}
         diag = run_diagnosis_remote(host, user, pwd, port=port)
         if not diag.get("ok"):
-            return {**check, "diagnosis_ok": False, "diagnosis_error": diag.get("error")}
+            # 主机已连通，仅诊断失败：仍计为 reachable
+            return {**check, "reachable": True,
+                    "diagnosis_ok": False, "diagnosis_error": diag.get("error")}
         score = health_score(diag.get("data") or {})
         return {
             "host": host,
@@ -109,7 +111,7 @@ def batch_asset(hosts: List[Dict[str, str]], parallel: int = 5) -> Dict[str, Any
         return {"ok": False, "error": "pywinrm 未安装"}
     results = []
     def _one(hi):
-        host = hi.get("host", "")
+        host = str(hi.get("host", "")).strip()
         if not host:
             return {"host": "", "ok": False, "error": "empty host"}
         check = check_host(host, hi.get("user", ""), hi.get("password", ""))

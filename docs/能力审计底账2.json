@@ -1,0 +1,1207 @@
+{
+  "core_module_referenced_by": {
+    "actions": {
+      "count": 12,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "core\\auto_fix.py",
+        "core\\decision_tree.py",
+        "core\\elevation.py",
+        "core\\learning.py",
+        "elevated_helper.py",
+        "tests\\test_actions_whitelist.py",
+        "tests\\test_share_p0_actions.py",
+        "tests\\test_share_p1_actions.py",
+        "tests\\test_share_rpc_pnp_kb.py",
+        "tests\\test_toolbox_scan_share.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "analyzers": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_decision_tree_analyzers.py"
+      ]
+    },
+    "app_deploy": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "auto_fix": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "batch_connect": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_batch_connect.py"
+      ]
+    },
+    "bsod": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_unc_bsod_event_ai.py"
+      ]
+    },
+    "bundled_tools": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "catalog": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_catalog.py"
+      ]
+    },
+    "cloud_print": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "collectors": {
+      "count": 22,
+      "core_internal_only": false,
+      "sources": [
+        "core\\analyzers.py",
+        "core\\app_deploy.py",
+        "core\\bundled_tools.py",
+        "core\\catalog.py",
+        "core\\driver_package.py",
+        "core\\event_ai.py",
+        "core\\machine.py",
+        "core\\print_checkup.py",
+        "core\\print_client.py",
+        "core\\print_extra.py",
+        "core\\print_ops.py",
+        "core\\print_studio.py"
+      ]
+    },
+    "decision_tree": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_decision_tree_analyzers.py"
+      ]
+    },
+    "driver_library": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "driver_match": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_driver_match.py"
+      ]
+    },
+    "driver_package": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_driver_package.py"
+      ]
+    },
+    "elevation": {
+      "count": 5,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "core\\print_studio.py",
+        "core\\toolbox.py",
+        "tests\\test_elevation.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "event_ai": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "_test_capture.py",
+        "tests\\test_unc_bsod_event_ai.py"
+      ]
+    },
+    "experience": {
+      "count": 7,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "core\\learning.py",
+        "tests\\test_bridge_endpoints.py",
+        "tests\\test_experience.py",
+        "tests\\test_learning.py",
+        "tests\\test_portable_paths.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "external": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_external_args.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "file_server": {
+      "count": 3,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "tests\\test_file_server.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "installshield": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_installshield.py"
+      ]
+    },
+    "knowledge": {
+      "count": 5,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "tests\\test_learning.py",
+        "tests\\test_share_p0_actions.py",
+        "tests\\test_share_rpc_pnp_kb.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "knowledge_md": {
+      "count": 1,
+      "core_internal_only": true,
+      "sources": [
+        "core\\knowledge.py"
+      ]
+    },
+    "learning": {
+      "count": 6,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "core\\experience.py",
+        "tests\\test_bridge_endpoints.py",
+        "tests\\test_experience.py",
+        "tests\\test_learning.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "machine": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_machine.py"
+      ]
+    },
+    "manual_library": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "models": {
+      "count": 4,
+      "core_internal_only": false,
+      "sources": [
+        "core\\analyzers.py",
+        "core\\collectors.py",
+        "tests\\test_decision_tree_analyzers.py",
+        "tests\\test_share_wpp_legacy.py"
+      ]
+    },
+    "naps2": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "office_convert": {
+      "count": 3,
+      "core_internal_only": false,
+      "sources": [
+        "core\\print_checkup.py",
+        "core\\silent_print.py",
+        "tests\\test_office_convert.py"
+      ]
+    },
+    "paths": {
+      "count": 13,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "app_log.py",
+        "config.py",
+        "core\\elevation.py",
+        "core\\experience.py",
+        "core\\file_server.py",
+        "core\\manual_library.py",
+        "core\\print_ops.py",
+        "core\\scanner.py",
+        "core\\snapshot.py",
+        "launcher.py",
+        "tests\\test_portable_paths.py"
+      ]
+    },
+    "print_checkup": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "print_client": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "core\\toolbox.py",
+        "tests\\test_print_client.py"
+      ]
+    },
+    "print_extra": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_print_extra.py"
+      ]
+    },
+    "print_ops": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_print_ops.py"
+      ]
+    },
+    "print_studio": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_print_studio_xiucai.py"
+      ]
+    },
+    "printer_config": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "qr_code": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "raw_print": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_raw_print.py"
+      ]
+    },
+    "rea_print_actions": {
+      "count": 1,
+      "core_internal_only": true,
+      "sources": [
+        "core\\actions.py"
+      ]
+    },
+    "remote_batch": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_remote_batch.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "remote_core": {
+      "count": 7,
+      "core_internal_only": false,
+      "sources": [
+        "core\\app_deploy.py",
+        "core\\event_ai.py",
+        "core\\remote_batch.py",
+        "core\\remote_events.py",
+        "core\\remote_services.py",
+        "tests\\test_remote_core.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "remote_events": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_remote_events.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "remote_services": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "web_api\\bridge.py"
+      ]
+    },
+    "report": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "restore_plan": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "core\\print_ops.py",
+        "tests\\test_restore_plan.py"
+      ]
+    },
+    "safeport": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_safeport.py"
+      ]
+    },
+    "scanner": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_portable_paths.py",
+        "tests\\test_scanner.py"
+      ]
+    },
+    "scheduler": {
+      "count": 0,
+      "core_internal_only": false,
+      "sources": []
+    },
+    "share_wizard": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_share_wpp_legacy.py"
+      ]
+    },
+    "silent_print": {
+      "count": 4,
+      "core_internal_only": false,
+      "sources": [
+        "core\\print_client.py",
+        "core\\print_extra.py",
+        "core\\raw_print.py",
+        "tests\\test_silent_print.py"
+      ]
+    },
+    "snapshot": {
+      "count": 3,
+      "core_internal_only": false,
+      "sources": [
+        "core\\unc.py",
+        "elevated_helper.py",
+        "tests\\test_portable_paths.py"
+      ]
+    },
+    "snmp": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tools\\snmp_selftest.py"
+      ]
+    },
+    "system_checkup": {
+      "count": 1,
+      "core_internal_only": false,
+      "sources": [
+        "tests\\test_system_checkup.py"
+      ]
+    },
+    "toolbox": {
+      "count": 11,
+      "core_internal_only": false,
+      "sources": [
+        ".codeartsdoer\\temp\\accept\\ses_dd811d781ffed6otScb877j2OI_bridge_a225aee696e4.original.py",
+        "core\\actions.py",
+        "core\\print_client.py",
+        "core\\print_studio.py",
+        "core\\scanner.py",
+        "elevated_helper.py",
+        "tests\\test_print_client.py",
+        "tests\\test_share_p1_actions.py",
+        "tests\\test_toolbox_payloads.py",
+        "tests\\test_toolbox_scan_share.py",
+        "web_api\\bridge.py"
+      ]
+    },
+    "unc": {
+      "count": 2,
+      "core_internal_only": false,
+      "sources": [
+        "elevated_helper.py",
+        "tests\\test_unc_bsod_event_ai.py"
+      ]
+    }
+  },
+  "pyc_method_core_imports_from_bak": {
+    "get_printer_overview": [
+      "print_ops"
+    ],
+    "list_config_backups": [
+      "print_ops"
+    ],
+    "export_config": [
+      "print_ops"
+    ],
+    "plan_restore": [
+      "print_ops"
+    ],
+    "apply_restore": [
+      "print_ops"
+    ],
+    "get_driver_library": [
+      "driver_library"
+    ],
+    "set_driver_root": [
+      "driver_library"
+    ],
+    "open_driver": [
+      "driver_library"
+    ],
+    "install_driver": [
+      "driver_library"
+    ],
+    "open_driver_url": [
+      "driver_library"
+    ],
+    "recommend_drivers": [
+      "driver_match"
+    ],
+    "driver_export_plan": [
+      "driver_package"
+    ],
+    "driver_export": [
+      "driver_package",
+      "elevation"
+    ],
+    "driver_inspect": [
+      "driver_package"
+    ],
+    "driver_import": [
+      "driver_package",
+      "elevation"
+    ],
+    "catalog_status": [
+      "catalog"
+    ],
+    "catalog_set_enabled": [
+      "catalog"
+    ],
+    "catalog_search": [
+      "catalog"
+    ],
+    "catalog_download_url": [
+      "catalog"
+    ],
+    "catalog_download": [
+      "catalog"
+    ],
+    "discover_printers": [
+      "print_extra"
+    ],
+    "local_printer_ips": [
+      "print_extra",
+      "scanner"
+    ],
+    "scan_diagnostics": [
+      "scanner"
+    ],
+    "scan_config": [
+      "scanner"
+    ],
+    "scan_save_profile": [
+      "scanner"
+    ],
+    "scan_delete_profile": [
+      "scanner"
+    ],
+    "scan_reset_profiles": [
+      "scanner"
+    ],
+    "scan_set_folder": [
+      "scanner"
+    ],
+    "scan_run": [
+      "scanner"
+    ],
+    "scan_folder_info": [
+      "scanner"
+    ],
+    "scan_prepare_folder": [
+      "scanner"
+    ],
+    "scan_share_folder": [
+      "scanner"
+    ],
+    "scan_unshare_folder": [
+      "scanner"
+    ],
+    "scan_open_folder": [
+      "driver_library",
+      "scanner"
+    ],
+    "raw_status": [
+      "raw_print"
+    ],
+    "raw_start": [
+      "raw_print"
+    ],
+    "raw_stop": [
+      "raw_print"
+    ],
+    "raw_jobs": [
+      "raw_print"
+    ],
+    "raw_retry": [
+      "raw_print"
+    ],
+    "raw_clear": [
+      "print_client",
+      "raw_print"
+    ],
+    "print_client_printers": [
+      "print_client"
+    ],
+    "print_client_add": [
+      "print_client"
+    ],
+    "print_client_remove": [
+      "print_client"
+    ],
+    "print_client_test": [
+      "print_client"
+    ],
+    "snmp_supplies": [
+      "snmp"
+    ],
+    "credential_guide": [
+      "print_extra"
+    ],
+    "save_credential": [
+      "print_extra"
+    ],
+    "remove_credential": [
+      "print_extra"
+    ],
+    "open_credential_manager": [
+      "print_extra"
+    ],
+    "list_driver_packages": [
+      "print_extra"
+    ],
+    "remove_driver_package": [
+      "elevation"
+    ],
+    "network_check": [
+      "print_extra"
+    ],
+    "web_print_status": [
+      "silent_print"
+    ],
+    "web_print_start": [
+      "silent_print"
+    ],
+    "web_print_stop": [
+      "silent_print"
+    ],
+    "qr_png": [
+      "qr_code"
+    ],
+    "knowledge_list": [
+      "actions",
+      "knowledge"
+    ],
+    "knowledge_search": [
+      "knowledge"
+    ],
+    "decision_node": [
+      "decision_tree"
+    ],
+    "share_assess": [
+      "share_wizard"
+    ],
+    "share_knowledge": [
+      "knowledge"
+    ],
+    "print_test_page": [
+      "print_studio"
+    ],
+    "studio_printers": [
+      "print_studio"
+    ],
+    "studio_enable_pdf": [
+      "print_studio"
+    ],
+    "studio_share": [
+      "print_studio"
+    ],
+    "studio_test_page": [
+      "print_studio"
+    ],
+    "open_printer_settings": [
+      "print_studio"
+    ],
+    "studio_batch_print": [
+      "print_studio"
+    ],
+    "export_evidence": [
+      "print_extra"
+    ],
+    "manual_root": [
+      "manual_library"
+    ],
+    "manual_choose_root": [
+      "manual_library"
+    ],
+    "manual_scan": [
+      "manual_library"
+    ],
+    "manual_open": [
+      "manual_library"
+    ],
+    "manual_recommend": [
+      "manual_library"
+    ],
+    "manual_dependencies": [
+      "manual_library"
+    ],
+    "manual_extract": [
+      "manual_library"
+    ],
+    "manual_save_draft": [
+      "manual_library"
+    ],
+    "connect_batch": [
+      "batch_connect",
+      "print_ops"
+    ],
+    "print_jobs": [
+      "print_ops"
+    ],
+    "print_job_action": [
+      "print_ops"
+    ],
+    "connect_shared": [
+      "print_ops"
+    ],
+    "probe_shares": [
+      "print_ops"
+    ],
+    "asset_report": [
+      "print_ops"
+    ],
+    "batch_checkup": [
+      "print_ops"
+    ],
+    "open_local_file": [
+      "driver_library"
+    ],
+    "evidence_data": [
+      "decision_tree"
+    ],
+    "snapshot_capabilities": [
+      "snapshot"
+    ],
+    "list_snapshots": [
+      "snapshot"
+    ],
+    "create_snapshot": [
+      "snapshot"
+    ],
+    "restore_snapshot": [
+      "snapshot"
+    ],
+    "cloud_overview": [
+      "cloud_print",
+      "silent_print"
+    ],
+    "cloud_choose_root": [
+      "cloud_print"
+    ],
+    "cloud_open": [
+      "cloud_print"
+    ],
+    "cloud_launch": [
+      "cloud_print"
+    ],
+    "silent_start": [
+      "silent_print"
+    ],
+    "silent_stop": [
+      "silent_print"
+    ],
+    "silent_test": [
+      "silent_print"
+    ],
+    "silent_send": [
+      "silent_print"
+    ],
+    "external_tools": [
+      "external"
+    ],
+    "external_add": [
+      "external"
+    ],
+    "external_remove": [
+      "external"
+    ],
+    "external_launch": [
+      "external"
+    ],
+    "update_status": [
+      "collectors"
+    ],
+    "update_pause": [
+      "print_studio"
+    ],
+    "update_resume": [
+      "print_studio"
+    ],
+    "xiucai_status": [
+      "print_studio"
+    ],
+    "xiucai_launch": [
+      "print_studio"
+    ],
+    "xiucai_set_path": [
+      "print_studio"
+    ],
+    "choose_xiucai": [
+      "toolbox"
+    ],
+    "toolbox_actions": [
+      "toolbox"
+    ],
+    "toolbox_run": [
+      "auto_fix",
+      "elevation",
+      "toolbox"
+    ],
+    "toolbox_open_panel": [
+      "toolbox"
+    ],
+    "toolbox_scan_lan": [
+      "toolbox"
+    ],
+    "toolbox_ping": [
+      "toolbox"
+    ],
+    "toolbox_ip_plan": [
+      "toolbox"
+    ],
+    "toolbox_apply_ip": [
+      "toolbox"
+    ],
+    "toolbox_restore_dhcp": [
+      "qr_code",
+      "toolbox"
+    ],
+    "toolbox_qr_generate": [
+      "qr_code"
+    ],
+    "toolbox_qr_decode": [
+      "qr_code"
+    ],
+    "toolbox_pdf_text": [
+      "qr_code"
+    ],
+    "toolbox_wifi_profiles": [
+      "toolbox"
+    ],
+    "toolbox_wifi_key": [
+      "toolbox"
+    ],
+    "toolbox_activation": [
+      "toolbox"
+    ],
+    "toolbox_classic_menu_state": [
+      "toolbox"
+    ],
+    "toolbox_set_classic_menu": [
+      "auto_fix",
+      "elevation",
+      "toolbox"
+    ],
+    "toolbox_schedule_shutdown": [
+      "toolbox"
+    ],
+    "toolbox_cancel_shutdown": [
+      "toolbox"
+    ],
+    "bundled_tools_status": [
+      "bundled_tools"
+    ],
+    "bundled_umioocr_status": [
+      "bundled_tools"
+    ],
+    "bundled_umioocr_start": [
+      "bundled_tools"
+    ],
+    "bundled_umioocr_stop": [
+      "bundled_tools"
+    ],
+    "bundled_ocr_recognize": [
+      "bundled_tools"
+    ],
+    "bundled_everything_status": [
+      "bundled_tools"
+    ],
+    "bundled_everything_start": [
+      "bundled_tools"
+    ],
+    "bundled_everything_stop": [
+      "bundled_tools"
+    ],
+    "bundled_everything_query": [
+      "bundled_tools"
+    ],
+    "bundled_hardware_summary": [
+      "bundled_tools"
+    ],
+    "bundled_hwcheck_launch": [
+      "bundled_tools"
+    ],
+    "unc_options": [
+      "toolbox"
+    ],
+    "unc_map": [
+      "elevation"
+    ],
+    "connect_discovered": [
+      "print_ops"
+    ],
+    "diagnosis_suggestions": [
+      "decision_tree"
+    ],
+    "export_report": [
+      "print_extra",
+      "report"
+    ],
+    "machine_overview": [
+      "machine"
+    ],
+    "machine_metrics": [
+      "machine"
+    ],
+    "system_info": [
+      "elevation"
+    ],
+    "elevation_audit": [
+      "elevation"
+    ],
+    "ai_status": [
+      "office_convert"
+    ],
+    "office_set_filee": [
+      "office_convert"
+    ],
+    "set_default_printer": [
+      "toolbox"
+    ],
+    "set_print_config": [
+      "toolbox"
+    ],
+    "printer_acl_elevated": [
+      "printer_config",
+      "toolbox"
+    ],
+    "bsod_scan": [
+      "bsod"
+    ],
+    "printer_config": [
+      "printer_config"
+    ],
+    "system_checkup": [
+      "system_checkup"
+    ],
+    "run_checkup": [
+      "print_checkup"
+    ],
+    "run_diagnosis": [
+      "analyzers",
+      "collectors",
+      "decision_tree"
+    ],
+    "get_actions": [
+      "actions"
+    ],
+    "plan_auto_fix": [
+      "auto_fix"
+    ],
+    "run_action": [
+      "actions",
+      "auto_fix",
+      "elevation"
+    ],
+    "share_repair_detect_os": [
+      "toolbox"
+    ],
+    "share_repair_recommend_actions": [
+      "actions"
+    ],
+    "share_repair_run_plan": [
+      "elevation"
+    ],
+    "share_repair_pause_update": [
+      "toolbox"
+    ],
+    "share_repair_replace_file": [
+      "toolbox"
+    ],
+    "share_repair_restore_file": [
+      "toolbox"
+    ],
+    "share_repair_list_backups": [
+      "paths"
+    ]
+  },
+  "pyc_top_level_core_imports_from_bak": [
+    "",
+    "actions",
+    "analyzers",
+    "auto_fix",
+    "batch_connect",
+    "bsod",
+    "catalog",
+    "cloud_print",
+    "collectors",
+    "decision_tree",
+    "driver_library",
+    "driver_match",
+    "driver_package",
+    "elevation",
+    "external",
+    "knowledge",
+    "manual_library",
+    "office_convert",
+    "paths",
+    "print_checkup",
+    "print_client",
+    "print_extra",
+    "print_ops",
+    "print_studio",
+    "printer_config",
+    "qr_code",
+    "report",
+    "scanner",
+    "share_wizard",
+    "silent_print",
+    "snapshot",
+    "snmp",
+    "system_checkup",
+    "toolbox"
+  ],
+  "view_api_fn_usage": {
+    "Dashboard.vue": [
+      "choosePrintFiles",
+      "printTestPage",
+      "studioBatchPrint",
+      "studioPrinters"
+    ],
+    "Experience.vue": [
+      "experienceChoosePack",
+      "experienceCreate",
+      "experienceDelete",
+      "experienceDraft",
+      "experienceExport",
+      "experienceFeedback",
+      "experienceList",
+      "experienceStats",
+      "experienceSuggest",
+      "experienceUpdate",
+      "learningAdopt",
+      "learningCandidates",
+      "learningDelete",
+      "learningEvolve",
+      "learningRollback",
+      "learningRules",
+      "learningToggle",
+      "learningVersions"
+    ],
+    "ExternalTools.vue": [
+      "externalRecommended"
+    ],
+    "PrintOps.vue": [
+      "printClientAdd",
+      "printClientDrivers",
+      "printClientPrinters",
+      "printClientRemove",
+      "printClientTest"
+    ],
+    "RemoteHosts.vue": [
+      "remoteBatchDiagnosis",
+      "remoteCollectEvents",
+      "remoteExportAssetsCsv",
+      "remoteKillProcess",
+      "remoteListProcesses",
+      "remoteListServices",
+      "remoteRestartService",
+      "remoteStartService",
+      "remoteStopService"
+    ],
+    "Repair.vue": [
+      "getActions",
+      "planAutoFix",
+      "runAction"
+    ],
+    "ScanStudio.vue": [
+      "openLocalFile",
+      "scanChooseFolder",
+      "scanConfig",
+      "scanDeleteProfile",
+      "scanDevices",
+      "scanDiagnostics",
+      "scanFolderInfo",
+      "scanGuides",
+      "scanOpenFolder",
+      "scanRun",
+      "scanSaveProfile",
+      "scanShareFolder",
+      "scanUnshareFolder"
+    ],
+    "Settings.vue": [
+      "elevationAudit"
+    ],
+    "ShareRepair.vue": [
+      "shareRepairDetectOS",
+      "shareRepairListBackups",
+      "shareRepairPauseUpdate",
+      "shareRepairRecommend",
+      "shareRepairReplaceFile",
+      "shareRepairRestoreFile",
+      "shareRepairRunPlan"
+    ],
+    "SystemCheckup.vue": [
+      "bsodScan",
+      "exportEvidence",
+      "systemCheckup"
+    ],
+    "UncMap.vue": [
+      "uncMap"
+    ],
+    "CatalogPanel.vue": [
+      "catalogDownload",
+      "catalogDownloadUrl",
+      "catalogSearch",
+      "catalogSetEnabled",
+      "catalogStatus"
+    ],
+    "DriverPackagePanel.vue": [
+      "chooseDriverPackage",
+      "driverExport",
+      "driverExportPlan",
+      "driverImport",
+      "driverInspect"
+    ]
+  },
+  "via_api_bridge_methods": [
+    "bsod_scan",
+    "catalog_download",
+    "catalog_download_url",
+    "catalog_search",
+    "catalog_set_enabled",
+    "catalog_status",
+    "choose_driver_package",
+    "choose_print_files",
+    "driver_export",
+    "driver_export_plan",
+    "driver_import",
+    "driver_inspect",
+    "elevation_audit",
+    "experience_choose_pack",
+    "experience_create",
+    "experience_delete",
+    "experience_export",
+    "experience_feedback",
+    "experience_list",
+    "experience_suggest",
+    "experience_update",
+    "export_evidence",
+    "external_recommended",
+    "get_actions",
+    "learning_adopt",
+    "learning_candidates",
+    "learning_delete",
+    "learning_evolve",
+    "learning_rollback",
+    "learning_rules",
+    "learning_toggle",
+    "learning_versions",
+    "open_local_file",
+    "plan_auto_fix",
+    "print_client_add",
+    "print_client_drivers",
+    "print_client_printers",
+    "print_client_remove",
+    "print_client_test",
+    "print_test_page",
+    "remote_batch_diagnosis",
+    "remote_collect_events",
+    "remote_export_assets_csv",
+    "remote_kill_process",
+    "remote_list_processes",
+    "remote_list_services",
+    "remote_restart_service",
+    "remote_start_service",
+    "remote_stop_service",
+    "run_action",
+    "scan_choose_folder",
+    "scan_config",
+    "scan_delete_profile",
+    "scan_devices",
+    "scan_folder_info",
+    "scan_guides",
+    "scan_open_folder",
+    "scan_run",
+    "scan_save_profile",
+    "scan_share_folder",
+    "scan_unshare_folder",
+    "share_repair_detect_os",
+    "share_repair_list_backups",
+    "share_repair_pause_update",
+    "share_repair_recommend_actions",
+    "share_repair_replace_file",
+    "share_repair_restore_file",
+    "share_repair_run_plan",
+    "studio_batch_print",
+    "studio_printers",
+    "system_checkup"
+  ],
+  "pyc_total": 186,
+  "pyc_truly_no_view_path": [
+    "connect_batch",
+    "export_config",
+    "get_printer_overview",
+    "get_theme",
+    "machine_metrics",
+    "machine_overview",
+    "manual_dependencies",
+    "network_check",
+    "office_set_filee",
+    "raw_clear",
+    "raw_jobs",
+    "raw_retry",
+    "raw_start",
+    "raw_status",
+    "raw_stop",
+    "scan_diagnostics",
+    "scan_prepare_folder",
+    "scan_reset_profiles",
+    "scan_set_folder",
+    "set_driver_root",
+    "system_info",
+    "toolbox_ip_plan",
+    "unc_map",
+    "xiucai_set_path"
+  ]
+}

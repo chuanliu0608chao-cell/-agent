@@ -19,7 +19,7 @@ from core.elevation import run_elevated_action
 
 logger = get_logger("print_studio")
 
-DEFAULT_XIUCAI = r"F:\U盘\打印相关\打印软件\秀才USB打印服务器\秀才USB打印服务器.exe"
+DEFAULT_XIUCAI = r"F:\收藏软件库\02-打印扫描\打印软件\云打印与共享\秀才USB打印服务器\秀才USB打印服务器.exe"
 XIUCAI_PRINT_PORT = 9100
 XIUCAI_FILE_PORT = 1314
 

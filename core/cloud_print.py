@@ -13,7 +13,7 @@ from app_log import get_logger
 
 logger = get_logger("cloud_print")
 
-DEFAULT_ROOT = r"F:\U盘\打印相关\云打印方案"
+DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\扫描与云打印\云打印方案（不常用）"
 KIND_EXT = {
     ".exe": "installer", ".msi": "installer", ".bat": "script", ".cmd": "script",
     ".pdf": "doc", ".txt": "doc", ".md": "doc",

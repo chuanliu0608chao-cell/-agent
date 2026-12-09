@@ -734,7 +734,7 @@ HIGH_ACTIONS: List[Dict[str, Any]] = [
         "description": (
             "按「仅来宾-本地用户以来宾身份验证」模式放开本机共享：restrictanonymous=0、"
             "limitblankpassworduse=0、forceguest=1、启用 Guest，并新增 4 条仅放行本地子网的"
-            "SMB 入站规则（PA-SMB-445/139/137/138）。执行前把四个原值导出到 "
+            "SMB 入站规则（PA-SMB-445/135/139/137/138，含 RPC 端点映射 135）。执行前把四个原值导出到 "
             "%LOCALAPPDATA%\\PrinterAgent\\backup\\lan_auth_*.json，供 restore_lan_auth_default 逐项写回。"
         ),
 
@@ -757,6 +757,7 @@ HIGH_ACTIONS: List[Dict[str, Any]] = [
             "Set-ItemProperty -Path $lsa -Name forceguest -Value 1 -Type DWord -Force; "
             "if ($disabled -eq $true) { net user Guest /active:yes | Out-Null }; "
             "$rules = @(@{ n = 'PA-SMB-445'; p = 445; proto = 'TCP' }, "
+            "@{ n = 'PA-SMB-135'; p = 135; proto = 'TCP' }, "
             "@{ n = 'PA-SMB-139'; p = 139; proto = 'TCP' }, "
             "@{ n = 'PA-SMB-137'; p = 137; proto = 'UDP' }, "
             "@{ n = 'PA-SMB-138'; p = 138; proto = 'UDP' }); "
@@ -776,11 +777,11 @@ HIGH_ACTIONS: List[Dict[str, Any]] = [
             "if ($v -eq 0) { $ok++ }; "
             "$v = (Get-ItemProperty -Path $lsa -Name forceguest -ErrorAction SilentlyContinue).forceguest; "
             "if ($v -eq 1) { $ok++ }; "
-            "if (@(Get-NetFirewallRule -DisplayName 'PA-SMB-*' -ErrorAction SilentlyContinue).Count -ge 4) { $ok++ }; "
+            "if (@(Get-NetFirewallRule -DisplayName 'PA-SMB-*' -ErrorAction SilentlyContinue).Count -ge 5) { $ok++ }; "
             "$ok"
         ),
 
-        "verify_expected_min": "4",
+        "verify_expected_min": "5",
 
         "reversible": True,
 
@@ -830,17 +831,71 @@ def list_rea_actions() -> List[Dict[str, Any]]:
 
 
 def run_rea_action(action_id: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """执行 REA 逆向借鉴动作（支持参数）。"""
+    """执行 REA 逆向借鉴动作 —— 唯一对外执行入口（带统一安全校验）。
+
+    校验链（对应统一动作注册中心的「统一安全校验层」）：
+      1. registry_status() —— 注册表动作 ID 冲突时拒绝执行（fail-closed）；
+      2. resolve_action()  —— 登记、来源、风险、提权、参数要求校验；
+      3. 参数校验          —— params 必须为标量参数字典，大小与非法字符限制；
+      4. 提权闭环          —— requires_elevation=True 且当前进程非管理员时，
+         经 UAC 拉起提权 Helper（--mode rea，params 文件 + nonce 校验）执行；
+         否则本进程内直接执行；两条路径均写提权审计。
+    REA 专用执行器（core.rea_print_actions）行为不变，本入口只增加校验与提权门槛，
+    不作为绕过安全入口的后门。
+    """
     try:
-        from core.rea_print_actions import run_rea_action as _rea_run
-        return _rea_run(action_id, params or {})
+        from core.elevation import run_elevated_rea
+        return run_elevated_rea(str(action_id or ""), params or {})
     except Exception as exc:
         return {"ok": False, "error": "REA 动作执行失败：{}".format(exc)}
 
 
+_REGISTRY_CACHE: Dict[str, Any] = {"checked": False, "status": None}
+
+
+def registry_status(force: bool = False) -> Dict[str, Any]:
+    """注册表一致性状态（全局缓存，首次调用触发 validate_registry）。
+
+    执行层（resolve_action / run_rea_action / Helper / UAC 通道）统一以此为门槛：
+    发现动作 ID 冲突即 fail-closed 拒绝执行，而不是取第一个匹配静默继续。
+    启动自检直接调用 validate_registry() 输出明细并记日志。
+    """
+    if force or not _REGISTRY_CACHE["checked"]:
+        _REGISTRY_CACHE["status"] = validate_registry()
+        _REGISTRY_CACHE["checked"] = True
+    return _REGISTRY_CACHE["status"]
+
+
+def validate_registry() -> Dict[str, Any]:
+    """统一注册中心一致性校验：跨来源重复 ID 必须显式失败，不得静默覆盖。
+
+    遍历 静态 / 工具箱 / REA 三类，收集全部动作 ID；发现跨来源或同来源内重复
+    即 ok=False 并列出冲突项。供启动自检与测试调用。
+    """
+    seen: Dict[str, List[str]] = {}
+    for source, group in (
+        ("static", list(SAFE_ACTIONS) + list(MEDIUM_ACTIONS) + list(HIGH_ACTIONS)),
+        ("toolbox", _tool_actions()),
+        ("rea", list_rea_actions()),
+    ):
+        for a in group:
+            aid = str(a.get("id"))
+            seen.setdefault(aid, []).append(source)
+    conflicts = {aid: srcs for aid, srcs in seen.items() if len(srcs) > 1}
+    if conflicts:
+        detail = "; ".join(
+            "动作 '{}' 同时登记于 {}".format(aid, " + ".join(srcs))
+            for aid, srcs in sorted(conflicts.items())
+        )
+        return {"ok": False, "conflicts": conflicts,
+                "error": "动作 ID 冲突，拒绝静默覆盖：{}".format(detail)}
+    return {"ok": True, "total": len(seen), "conflicts": {}}
+
+
 def get_action_by_id(action_id: str) -> Optional[Dict[str, Any]]:
 
-    for group in (SAFE_ACTIONS, MEDIUM_ACTIONS, HIGH_ACTIONS, _tool_actions()):
+    for group in (SAFE_ACTIONS, MEDIUM_ACTIONS, HIGH_ACTIONS, _tool_actions(),
+                  list_rea_actions()):
 
         for a in group:
 
@@ -858,7 +913,70 @@ def list_all_actions() -> List[Dict[str, Any]]:
 
     """全部动作（安全 + 中等 + 高危 + 工具箱），供 UI 渲染与白名单校验使用。"""
 
-    return list(SAFE_ACTIONS) + list(MEDIUM_ACTIONS) + list(HIGH_ACTIONS) + list(_tool_actions())
+    return (_tag_source(list(SAFE_ACTIONS), "static")
+            + _tag_source(list(MEDIUM_ACTIONS), "static")
+            + _tag_source(list(HIGH_ACTIONS), "static")
+            + _tag_source(_tool_actions(), "toolbox")
+            + _tag_source(list_rea_actions(), "rea"))
+
+
+def _tag_source(actions: List[Dict[str, Any]], source: str) -> List[Dict[str, Any]]:
+    """给每个动作打上来源标识（浅拷贝，不污染底层注册表）。
+
+    action_source: static / toolbox / rea。UI 据此渲染不同执行入口；
+    既有调用方（只读 id/risk/command）不受影响。
+    """
+    out: List[Dict[str, Any]] = []
+    for a in actions:
+        copy = dict(a)
+        copy.setdefault("action_source", source)
+        out.append(copy)
+    return out
+
+
+def resolve_action(action_id: str) -> Dict[str, Any]:
+    """执行前的统一安全校验 + 路由识别（对应审计「统一 Action Registry」安全校验层）。
+
+    只做「登记校验」，不执行：确认动作已登记、给出来源与风险/提权/参数要求。
+    实际执行仍分两条路径：普通/toolbox 动作走 Helper 命令，REA 走 run_rea_action 专用执行器。
+    返回结构：
+      {ok, action_id, action_source, risk, requires_elevation,
+       needs_params, executable_by, error?}
+    - 未登记          -> ok=False, error="未登记动作"
+    - 高风险/需提权   -> 原样透传，不削弱约束
+    - REA 动作        -> executable_by="rea_executor"（保留专用执行路径）
+    - 普通动作        -> executable_by="helper_command"
+    """
+    status = registry_status()
+    if not status.get("ok"):
+        return {"ok": False, "action_id": action_id,
+                "error": "动作注册表校验失败，拒绝执行：{}".format(status.get("error"))}
+    action = get_action_by_id(action_id)
+    if action is None:
+        return {"ok": False, "action_id": action_id,
+                "error": "未登记动作: {}".format(action_id)}
+    # 来源判定：优先用显式标签（list_all_actions 已打标），否则按三类 ID 集合兜底。
+    source = action.get("action_source")
+    if not source:
+        rea_ids = {str(a.get("id")) for a in list_rea_actions()}
+        tool_ids = {str(a.get("id")) for a in _tool_actions()}
+        if str(action_id) in rea_ids:
+            source = "rea"
+        elif str(action_id) in tool_ids:
+            source = "toolbox"
+        else:
+            source = "static"
+    needs_params = not str(action.get("command") or "").strip() or source == "rea"
+    return {
+        "ok": True,
+        "action_id": action_id,
+        "action": action,
+        "action_source": source,
+        "risk": action.get("risk"),
+        "requires_elevation": bool(action.get("requires_elevation")),
+        "needs_params": needs_params,
+        "executable_by": "rea_executor" if source == "rea" else "helper_command",
+    }
 
 
 

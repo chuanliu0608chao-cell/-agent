@@ -3,49 +3,28 @@
 
 实现分两部分：
 
-1. 旧接口（配置、诊断、驱动、打印、工具箱等）由编译产物 ``web_api/bridge.pyc``
-   （Python 3.12）提供。源码在一次编码修复中损坏，残留副本
-   ``bridge.py.corrupt.bak`` 存在中文字符串错位替换，不能作为骨架；
-2. 经验库 / 自学习 / 文件服务器 / 共享修复 共 30 个接口在 pyc 里并不存在，
-   由本文件按 ``core.*`` 的公开函数补齐。
+1. 旧接口（配置、诊断、驱动、打印、工具箱等）共 187 个，已从编译产物
+   ``web_api/_bridge_impl.pyc`` 逐方法迁回可读源码 ``web_api/_bridge_impl.py``
+   （第 10 项，字节码逐指令回验一致）；
+2. 经验库 / 自学习 / 文件服务器 / 共享修复 等接口由本文件在基类之上补齐。
 
 约束：
 - 新增接口只做参数归一与结果包装，不复制底层命令；
 - 返回值必须可 JSON 序列化；
-- 打包时需把 ``web_api/bridge.pyc`` 作为数据文件收集（见 app_web.spec）。
+- ``_bridge_impl.py`` 经 import 链由 PyInstaller 静态分析自动打包。
 """
 from __future__ import annotations
 
 import os
-import sys
 from datetime import datetime
-from importlib.machinery import SourcelessFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from typing import Any, Dict
 
-_HERE = Path(__file__).resolve().parent
-_IMPL_PATH = _HERE / "_bridge_impl.pyc"
-_IMPL_NAME = "web_api._bridge_impl"
-
-if not _IMPL_PATH.is_file():
-    raise ImportError("缺少 Bridge 实现文件：{}".format(_IMPL_PATH))
-
-_loader = SourcelessFileLoader(_IMPL_NAME, str(_IMPL_PATH))
-_spec = spec_from_loader(_IMPL_NAME, _loader)
-_module = module_from_spec(_spec)
-sys.modules[_IMPL_NAME] = _module
-try:
-    _loader.exec_module(_module)
-except BaseException:
-    sys.modules.pop(_IMPL_NAME, None)
-    raise
-
-_BaseBridge = _module.Bridge
+from web_api._bridge_impl import Bridge as _BaseBridge
 
 
 class Bridge(_BaseBridge):
-    """在编译产物之上补齐 4.6.0 新增接口。"""
+    """在可读基类之上补齐 4.6.0 新增接口。"""
 
     # ------------------------------------------------------------ 启动数据
     def get_bootstrap(self) -> Dict[str, Any]:
@@ -669,4 +648,109 @@ class Bridge(_BaseBridge):
             return {"ok": True, "prefix": prefix, "hosts": rows}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
+    # ------------------------------------------------------------ 系统洞察
+    def system_inventory(self, force: bool = False) -> Dict[str, Any]:
+        """硬件 + 网络 + 设备 + 错误摘要，供智能体一次拿到本机全貌。"""
+        try:
+            from core import system_insight
+            return system_insight.inventory(force=bool(force))
+        except Exception as exc:
+            return {"ok": False, "error": "读取系统总览失败：{}".format(exc)}
+
+    def devices_status(self, force: bool = False) -> Dict[str, Any]:
+        """设备管理器里状态异常、缺驱动的设备。"""
+        try:
+            from core import system_insight
+            return system_insight.devices(force=bool(force))
+        except Exception as exc:
+            return {"ok": False, "error": "读取设备状态失败：{}".format(exc), "items": [], "counts": {}}
+
+    def network_detail(self, force: bool = False) -> Dict[str, Any]:
+        """本机网卡、IP、网关、DNS、WiFi 和局域网邻居。"""
+        try:
+            from core import system_insight
+            return system_insight.network_detail(force=bool(force))
+        except Exception as exc:
+            return {"ok": False, "error": "读取网络详情失败：{}".format(exc)}
+
+    def error_reports(self, days: int = 7, force: bool = False) -> Dict[str, Any]:
+        """系统/应用错误事件、WER 报告、minidump 与异常关机。"""
+        try:
+            from core import system_insight
+            return system_insight.error_reports(force=bool(force), days=int(days or 7))
+        except Exception as exc:
+            return {"ok": False, "error": "读取错误报告失败：{}".format(exc)}
+
+    def optimization_advice(self, force: bool = False) -> Dict[str, Any]:
+        """电脑定位、优化建议与开荒清单（只给建议，不直接改系统）。"""
+        try:
+            from core import optimizer
+            return optimizer.advice(force=bool(force))
+        except Exception as exc:
+            return {"ok": False, "error": "生成优化建议失败：{}".format(exc)}
+
+    def open_system_tool(self, key: str = "") -> Dict[str, Any]:
+        """打开白名单里的 Windows 维护工具界面（启动项、电源、磁盘清理等）。"""
+        try:
+            from core import system_tools
+            return system_tools.open_tool(key)
+        except Exception as exc:
+            return {"ok": False, "error": "打开系统工具失败：{}".format(exc)}
+
+    def list_system_tools(self) -> Dict[str, Any]:
+        try:
+            from core import system_tools
+            return {"ok": True, "items": system_tools.list_tools()}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # ------------------------------------------------------------ 软件库
+    def software_shelf_overview(self, force: bool = False) -> Dict[str, Any]:
+        try:
+            from core import software_shelf
+            return software_shelf.overview(force=bool(force))
+        except Exception as exc:
+            return {"ok": False, "error": "读取软件库失败：{}".format(exc)}
+
+    def software_shelf_search(self, query: str = "", category: str = "", kind: str = "",
+                              limit: int = 120, force: bool = False) -> Dict[str, Any]:
+        try:
+            from core import software_shelf
+            return software_shelf.search(query=query, category=category, kind=kind,
+                                         limit=limit, force=bool(force))
+        except Exception as exc:
+            return {"ok": False, "error": "搜索软件库失败：{}".format(exc), "items": []}
+
+    def software_shelf_root(self) -> Dict[str, Any]:
+        try:
+            from core import software_shelf
+            root = software_shelf.get_root()
+            import os
+            return {"ok": True, "root": root, "exists": os.path.isdir(root)}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def software_shelf_set_root(self, path: str = "") -> Dict[str, Any]:
+        try:
+            from core import software_shelf
+            return software_shelf.set_root(path)
+        except Exception as exc:
+            return {"ok": False, "error": "设置软件库目录失败：{}".format(exc)}
+
+    def software_shelf_launch(self, path: str = "") -> Dict[str, Any]:
+        """启动软件库内的安装包/工具；只允许库内 exe/msi/bat/cmd/lnk。"""
+        try:
+            from core import software_shelf
+            return software_shelf.launch(path)
+        except Exception as exc:
+            return {"ok": False, "error": "启动失败：{}".format(exc)}
+
+    def choose_software_root(self) -> Dict[str, Any]:
+        """让用户选择软件库根目录并保存。"""
+        path = self._pick_folder()
+        if not path:
+            return {"ok": False, "error": "未选择目录"}
+        return self.software_shelf_set_root(path)
+
+
 __all__ = ["Bridge"]

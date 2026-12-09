@@ -1,160 +1,159 @@
 # -*- coding: utf-8 -*-
-import copy
+"""INF 解析与驱动确定性匹配测试（整改清单 P0-4 优先级 3）。
+纯函数测试：read_inf_text / parse_inf_models / score_model / recommend_detailed。
+"""
+from core import driver_match
 
-from core.driver_match import (
-    parse_inf_models, recommend_detailed, score_model,
-    _model_number_tokens, _tokens,
+
+SAMPLE_INF = (
+    "[Version]\n"
+    "Signature=\"$Windows NT$\"\n"
+    "[Manufacturer]\n"
+    "%MFR%=DeviceSection,NTamd64\n"
+    "[DeviceSection.NTamd64]\n"
+    "\"HP LaserJet Pro M428fdw\" = HP428, USBPRINT\\HP428\n"
+    "\"HP LaserJet Pro M428fdw\" = HP428, USBPRINT\\HP428\n"
+    "\"HP LaserJet Pro M479fdw\" = HP479, USBPRINT\\HP479\n"
+    "[Strings]\n"
+    "MFR=\"ACME\"\n"
 )
 
-INF_TEXT = '''[Version]
-Signature="$Windows NT$"
-Class=Printer
 
-[Manufacturer]
-%HP%=HP,NTamd64
-
-[HP.NTamd64]
-"HP LaserJet Pro 200 color MFP M276 PCL 6" = hp276.GPD, USBPRINT\\Hewlett-PackardHP_La1234
-"HP LaserJet M404" = hp404.GPD, USBPRINT\\Hewlett-PackardHP_La5678
-
-[Strings]
-HP="Hewlett-Packard"
-HP_Mombi_Driver_Name="惠普激光打印机驱动"
-'''
+def test_read_inf_text_utf8(tmp_path):
+    path = tmp_path / "a.inf"
+    path.write_text(SAMPLE_INF, encoding="utf-8")
+    info = driver_match.read_inf_text(path)
+    assert info["encoding"] == "utf-8"
+    assert "[Strings]" in info["text"]
 
 
-def _write(tmp_path, text: str, encoding: str):
-    path = tmp_path / "test.inf"
-    path.write_bytes(text.encode(encoding))
-    return path
+def test_read_inf_text_utf16le_bom(tmp_path):
+    path = tmp_path / "b.inf"
+    path.write_bytes(b"\xff\xfe" + SAMPLE_INF.encode("utf-16-le"))
+    info = driver_match.read_inf_text(path)
+    assert info["encoding"] == "utf-16"
+    assert "MFR" in info["text"]
 
 
-def _inf_item(path):
-    return {
-        "name": path.name, "path": str(path), "rel": "HP\\" + path.name,
-        "ext": ".inf", "kind": "inf", "size": path.stat().st_size,
-        "brand": "惠普", "category": "激光打印机",
-    }
-
-
-def test_parse_gbk_inf(tmp_path):
-    info = parse_inf_models(_write(tmp_path, INF_TEXT, "gbk"))
-    assert info["ok"] is True
+def test_read_inf_text_gbk(tmp_path):
+    path = tmp_path / "c.inf"
+    path.write_bytes("[Manufacturer]\n厂商=Dev,NT\n".encode("gbk"))
+    info = driver_match.read_inf_text(path)
     assert info["encoding"] == "gbk"
-    models = {m["model"] for m in info["models"]}
-    assert models == {"HP LaserJet Pro 200 color MFP M276 PCL 6", "HP LaserJet M404"}
-    m404 = next(m for m in info["models"] if m["model"] == "HP LaserJet M404")
-    assert m404["hwid"].startswith("USBPRINT\\")
+    assert "厂商" in info["text"]
 
 
-def test_parse_utf16_inf(tmp_path):
-    info = parse_inf_models(_write(tmp_path, INF_TEXT, "utf-16"))
-    assert "HP LaserJet M404" in {m["model"] for m in info["models"]}
+def test_parse_inf_models(tmp_path):
+    path = tmp_path / "hp428.inf"
+    path.write_text(SAMPLE_INF, encoding="utf-8")
+    parsed = driver_match.parse_inf_models(path)
+    assert parsed["ok"] is True
+    models = parsed["models"]
+    # 去重后剩 2 个有效型号（%MFR% 行因 hwid 无反斜杠被过滤）
+    assert [m["model"] for m in models] == [
+        "HP LaserJet Pro M428fdw", "HP LaserJet Pro M479fdw"]
+    assert models[0]["hwid"] == r"USBPRINT\HP428"
+    assert models[0]["install"] == "HP428"
 
 
-def test_exact_by_printer_name():
-    score, level, _ = score_model("HP LaserJet M404", "", "", "HP LaserJet M404")
-    assert (score, level) == (95, "exact")
+def test_parse_inf_missing_file(tmp_path):
+    parsed = driver_match.parse_inf_models(tmp_path / "nope.inf")
+    assert parsed["ok"] is True
+    assert parsed["models"] == []
 
 
-def test_exact_by_driver_name():
-    name = "HP Universal Printing PCL 6"
-    score, level, _ = score_model("", name, "", name)
-    assert (score, level) == (100, "exact")
+def test_score_model_exact_driver_match():
+    score, level, reason = driver_match.score_model(
+        "Printer A", "HP LaserJet Pro M428fdw", "HP", "HP LaserJet Pro M428fdw")
+    assert score == 100 and level == "exact"
+    assert "驱动名" in reason
 
 
-def test_model_substring_is_exact():
-    score, level, _ = score_model("HP LaserJet M404dn", "", "", "HP LaserJet M404")
-    assert level == "exact"
-    assert score >= 90
+def test_score_model_exact_printer_match():
+    score, level, _ = driver_match.score_model(
+        "HP LaserJet Pro M428fdw", "HP LaserJet Pro M428f PCL-6 (V4)", "HP",
+        "HP LaserJet Pro M428fdw")
+    assert score == 95 and level == "exact"
 
 
-def test_fuzzy_by_two_keywords():
-    score, level, _ = score_model("HP LaserJet Pro M404", "", "", "HP LaserJet M404")
-    assert level in ("fuzzy", "exact")
-    assert score >= 60
+def test_score_model_substring_90():
+    score, level, _ = driver_match.score_model(
+        "HP LaserJet Pro M428fdw", "", "HP", "HP LaserJet Pro M428f")
+    assert score == 90 and level == "exact"
 
 
-def test_low_by_manufacturer_only():
-    score, level, _ = score_model("", "", "Hewlett-Packard", "Hewlett-Packard DesignJet")
-    assert (score, level) == (20, "low")
+def test_score_model_known_map_hit():
+    score, level, reason = driver_match.score_model(
+        "HP LaserJet Pro MFP M428fdw", "", "HP",
+        "HP LaserJet Pro MFP M428f PCL-6 (V4)")
+    assert score == 100 and level == "exact"
+    assert "已知型号映射" in reason
 
 
-def test_no_match_returns_zero():
-    score, level, _ = score_model("Canon iR2520", "", "", "HP LaserJet M404")
-    assert score == 0
-    assert level == ""
-
-
-def test_recommend_prefers_inf_model(tmp_path):
-    item = _inf_item(_write(tmp_path, INF_TEXT, "gbk"))
-    out = recommend_detailed([{"Name": "HP LaserJet M404"}], [], [item])
-    assert out and out[0]["level"] == "exact"
-    assert out[0]["model"] == "HP LaserJet M404"
-    assert out[0]["hwid"].startswith("USBPRINT\\")
-
-
-def test_recommend_falls_back_to_filename(tmp_path):
-    exe = tmp_path / "HP_LaserJet_M404_driver.exe"
-    exe.write_bytes(b"x")
-    item = {"name": exe.name, "path": str(exe), "rel": "HP\\" + exe.name,
-            "ext": ".exe", "kind": "installer", "size": 1,
-            "brand": "惠普", "category": "激光打印机"}
-    out = recommend_detailed([{"Name": "HP LaserJet M404"}], [], [item])
-    assert out and out[0]["level"] == "fuzzy"
-    assert "文件名命中" in out[0]["reason"]
-
-
-def test_recommend_without_targets_returns_empty(tmp_path):
-    item = _inf_item(_write(tmp_path, INF_TEXT, "gbk"))
-    assert recommend_detailed([], [], [item]) == []
-
-
-def test_recommend_does_not_mutate_items(tmp_path):
-    item = _inf_item(_write(tmp_path, INF_TEXT, "gbk"))
-    before = copy.deepcopy(item)
-    recommend_detailed([{"Name": "HP LaserJet M404"}], [], [item])
-    assert item == before
-
-def test_recommend_skips_binary_files(tmp_path):
-    dll = tmp_path / "HP_LaserJet_M404.dll"
-    dll.write_bytes(b"x")
-    item = {"name": dll.name, "path": str(dll), "rel": "HP\\" + dll.name,
-            "ext": ".dll", "kind": "other", "size": 1,
-            "brand": "惠普", "category": "激光打印机"}
-    assert recommend_detailed([{"Name": "HP LaserJet M404"}], [], [item]) == []
-
-
-def test_known_model_map_exact(tmp_path):
-    """已知型号映射（prinstall known_matches 思路）：fdw 精确对应 f 系列驱动。"""
-    inf_text = ('[Version]\nSignature="$Windows NT$"\n\n[Manufacturer]\n'
-                '%HP%=HP,NTamd64\n\n[HP.NTamd64]\n'
-                '"HP LaserJet Pro MFP M428f PCL-6 (V4)" = m428.GPD, USBPRINT\\HP_M428\n\n'
-                '[Strings]\nHP="Hewlett-Packard"\n')
-    item = _inf_item(_write(tmp_path, inf_text, "utf-8"))
-    out = recommend_detailed(
-        [{"Name": "HP LaserJet Pro MFP M428fdw"}],
-        [{"Name": "HP LaserJet Pro MFP M428f PCL-6 (V4)"}],
-        [item])
-    assert out and out[0]["level"] == "exact"
-    assert "已知型号映射命中" in out[0]["reason"]
-
-
-def test_model_number_prefix_bumps_fuzzy_to_exact():
-    """型号号前缀匹配（m428fdw 对 m428f）把 fuzzy 提升为 exact。"""
-    score, level, reason = score_model(
-        "HP LaserJet Pro M428fdw", "", "", "HP LaserJet Pro MFP M428f PCL 6")
-    assert level == "exact"
+def test_score_model_fuzzy_shared_keywords_with_bonus():
+    """多个共享关键词 + 型号号前缀命中 → 分级提升并封顶 105。"""
+    score, level, reason = driver_match.score_model(
+        "HP LaserJet MFP M428fdw", "HP LaserJet MFP M428fdw", "HP",
+        "HP LaserJet Pro M428fdw")
+    assert score == 105 and level == "exact"
     assert "型号号前缀对应" in reason
 
 
-def test_noise_tokens_filtered():
-    assert "mfp" not in _tokens("HP MFP M428fdw")
-    assert "m428fdw" in _model_number_tokens("HP LaserJet M428fdw")
+def test_score_model_brand_only_low():
+    score, level, reason = driver_match.score_model(
+        "My Printer", "", "ACME", "ACME LaserJet 9000")
+    assert score == 20 and level == "low"
+    assert "品牌" in reason
 
 
-def test_recommend_rows_carry_hint(tmp_path):
-    item = _inf_item(_write(tmp_path, INF_TEXT, "gbk"))
-    out = recommend_detailed([{"Name": "HP LaserJet M404"}], [], [item])
-    assert out and out[0]["hint"]
-    assert "高置信" in out[0]["hint"]
+def test_score_model_no_match():
+    score, level, reason = driver_match.score_model(
+        "Printer", "", "", "UnknownModel")
+    assert score == 0 and level == "" and reason == ""
+
+
+def test_recommend_detailed_empty_targets():
+    assert driver_match.recommend_detailed([], [], []) == []
+    assert driver_match.recommend_detailed(None, None, None) == []
+
+
+def test_recommend_detailed_inf_exact_match(tmp_path):
+    inf = tmp_path / "hp428.inf"
+    inf.write_text(SAMPLE_INF, encoding="utf-8")
+    items = [{"kind": "inf", "path": str(inf), "rel": "drv/hp428.inf",
+              "name": "hp428.inf", "ext": ".inf"}]
+    rows = driver_match.recommend_detailed(
+        [{"Name": "HP LaserJet Pro M428fdw", "DriverName": "", "Manufacturer": "HP"}],
+        [], items)
+    assert rows and rows[0]["score"] == 95
+    assert rows[0]["level"] == "exact"
+    assert rows[0]["inf"] == str(inf)
+    assert rows[0]["hwid"] == r"USBPRINT\HP428"
+
+
+def test_recommend_detailed_filename_fallback(tmp_path):
+    items = [
+        {"kind": "installer", "path": "x", "rel": "hp_m428fdw_driver.exe",
+         "name": "HP_M428fdw_driver.exe"},
+        {"kind": "dll", "path": "y", "rel": "lib.dll", "name": "lib.dll"},
+    ]
+    rows = driver_match.recommend_detailed(
+        [{"Name": "HP LaserJet Pro MFP M428fdw", "DriverName": "", "Manufacturer": "HP"}],
+        [], items)
+    assert len(rows) == 1
+    assert rows[0]["level"] == "fuzzy"
+    assert rows[0]["score"] >= 50
+    assert "文件名命中" in rows[0]["reason"]
+    assert rows[0]["hint"]  # LEVEL_HINTS 文案
+
+
+def test_recommend_detailed_limit_and_unusable_kinds(tmp_path):
+    items = [
+        {"kind": "installer", "path": "p{}".format(i), "rel": "hp_m428fdw_{}.exe".format(i),
+         "name": "hp_m428fdw_{}.exe".format(i)}
+        for i in range(5)
+    ]
+    rows = driver_match.recommend_detailed(
+        [{"Name": "HP LaserJet Pro MFP M428fdw", "DriverName": "", "Manufacturer": "HP"}],
+        [], items, limit=2)
+    assert len(rows) == 2

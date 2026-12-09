@@ -56,11 +56,19 @@ def test_build_script_does_not_build_legacy():
 
 
 def test_frontend_has_no_legacy_button():
-    app = (ROOT / "frontend" / "src" / "App.vue").read_text(encoding="utf-8")
-    assert "openLegacy" not in app
-    assert "打开旧版界面" not in app
-    api = (ROOT / "frontend" / "src" / "api" / "bridge-api.ts").read_text(encoding="utf-8")
-    assert "open_legacy_window" not in api
+    # 5.0 起前端为 React（frontend-react/src），旧 Vue 源码已删除。
+    assert not (ROOT / "frontend" / "src").exists()
+    react_src = ROOT / "frontend-react" / "src"
+    assert react_src.is_dir()
+    offenders = []
+    for path in react_src.rglob("*"):
+        if path.suffix not in {".ts", ".tsx", ".css", ".html"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if "openLegacy" in text or "open_legacy_window" in text or "打开旧版界面" in text:
+            offenders.append(str(path.relative_to(react_src)))
+    assert not offenders, offenders
+    assert (ROOT / "frontend" / "dist" / "index.html").is_file()
 
 
 def test_version_still_reported():

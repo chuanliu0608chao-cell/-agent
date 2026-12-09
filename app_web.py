@@ -99,9 +99,9 @@ def main() -> int:
         title="打印机排障 Agent",
         url=url,
         js_api=bridge,
-        width=1280,
-        height=820,
-        min_size=(1080, 700),
+        width=1440,
+        height=900,
+        min_size=(1100, 720),
         background_color="#18181B",
         text_select=True,
     )

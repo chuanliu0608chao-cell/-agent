@@ -6,9 +6,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 datas = [('frontend/dist', 'frontend/dist')]
 # NAPS2 扫描工具离线安装包（MSI + OCR 词库），随包分发供首次安装使用
 datas += [('naps2', 'naps2')]
-# web_api/bridge.py 是加载层，实现取自编译产物（改名避免与加载层自身编译产物同名覆盖）；
-# 必须一并打包，否则运行期找不到。
-datas += [('web_api/_bridge_impl.pyc', 'web_api')]
+# 桥接实现已迁回可读源码 web_api/_bridge_impl.py（第 10 项），由 bridge.py 的
+# import 链静态分析自动收集，不再需要 pyc 数据条目。
 datas += collect_data_files('webview')
 # pyzbar 自带 libzbar-64.dll / libiconv.dll，显式打包（可选依赖，缺失不影响其它功能）
 try:
@@ -30,7 +29,7 @@ hiddenimports = [
     'webview2_check',
 ]
 
-# 编译桥接层 web_api/_bridge_impl.pyc 以数据文件形式内嵌，其内部的
+# 桥接层源码 web_api/_bridge_impl.py 内部的
 # "from core import ..." / "from ai import ..." 运行期导入对 PyInstaller 静态
 # 分析不可见（和 Helper 构建同理，必须显式收集）。缺了这些 core.* 子模块会在
 # 运行期抛 "cannot import name 'machine' from 'core'" 等错误。

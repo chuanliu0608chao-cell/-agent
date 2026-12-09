@@ -4,7 +4,7 @@ import re
 import subprocess
 from typing import Any, Dict, List
 from datetime import datetime
-from core.models import DiagnosisData
+from core.models import DiagnosisData, Evidence
 
 SPOOLER_DEPENDENCIES = ["RPCSS", "RpcEptMapper", "DcomLaunch"]
 DISCOVERY_SERVICES = ["FDResPub", "fdPHost", "SSDPSRV", "upnphost"]
@@ -105,9 +105,16 @@ if ($prof) {
 $fwGroups = @('文件和打印机共享','File and Printer Sharing')
 $fwRules = @(foreach ($g in $fwGroups) { Get-NetFirewallRule -DisplayGroup $g -ErrorAction SilentlyContinue })
 $fw = @($fwRules | Where-Object {$_.Enabled -eq 'True'})
+$fwPorts = @()
+foreach ($r in $fw) {
+    $pf = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $r -ErrorAction SilentlyContinue
+    foreach ($p in @($pf)) { if ($p.LocalPort) { $fwPorts += [string]$p.LocalPort } }
+}
 $out.firewall = [ordered]@{
     display_group = ($fwGroups -join ' / ')
     enabled_count = $fw.Count
+    ports = @($fwPorts | Sort-Object -Unique)
+    has_445 = [bool](($fwPorts -contains '445') -or ($fwPorts -contains 'Any'))
 }
 $out.discovery = [ordered]@{}
 foreach ($svc in @("FDResPub","fdPHost","SSDPSRV","upnphost")) {
@@ -416,4 +423,54 @@ def collect_all(role: str = "unknown", target: str = "") -> DiagnosisData:
 
     if target:
         data.target_probe = probe_target(target)
+    data.evidence = collect_evidence(data)
     return data
+
+
+# 层级 → 证据字段路径（id 与前端 Evidence 区层字段路径一致，供 Finding.evidence_ids 引用）
+_LAYER_FIELD_MAP = {
+    "1. Spooler 服务": ["spooler.status", "spooler.start_mode", "spooler.path"],
+    "2. 依赖服务": ["spooler.dependencies"],
+    "3. 打印机清单": ["printers"],
+    "4. 驱动": ["drivers"],
+    "5. 网络配置": ["network"],
+    "6. 防火墙规则": ["firewall"],
+    "7. 网络发现": ["discovery"],
+    "8. 注册表策略": ["registry"],
+    "9. 端口": ["ports"],
+    "10. 队列": ["jobs"],
+    "11. 目标端探测": ["target_probe"],
+    "12. 打印事件": ["events"],
+    "附加": ["smb"],
+}
+
+
+def _dig(data: DiagnosisData, path: str):
+    cur = data
+    for part in path.split("."):
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            cur = getattr(cur, part, None)
+        if cur is None:
+            return None
+    return cur
+
+
+def collect_evidence(data: DiagnosisData) -> List[Evidence]:
+    """把采集结果落成证据清单；空值字段跳过，id 与前端层字段路径保持一致。"""
+    evidence: List[Evidence] = []
+    for layer, paths in _LAYER_FIELD_MAP.items():
+        for path in paths:
+            value = _dig(data, path)
+            if value is None:
+                continue
+            evidence.append(Evidence(
+                id=path,
+                layer=layer,
+                source="collect_all",
+                value=value,
+                status="ok",
+                sensitive=False,
+            ))
+    return evidence

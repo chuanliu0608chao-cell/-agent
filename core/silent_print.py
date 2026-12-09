@@ -127,20 +127,23 @@ class SilentPrintServer:
             threading.Thread(target=self._handle, args=(conn, addr), daemon=True).start()
 
     def _handle(self, conn: socket.socket, addr):
-        name = "job.pdf"
-        try:
-            with conn:
-                conn.settimeout(20)
+        with conn:
+            conn.settimeout(20)
+            name = "job.pdf"
+            pending = 0
+            try:
                 header_len = struct.unpack(">I", _recv_exact(conn, 4))[0]
                 if header_len <= 0 or header_len > 65536:
                     raise ValueError("头部长度非法")
                 header = json.loads(_recv_exact(conn, header_len).decode("utf-8"))
                 if self.token and str(header.get("token") or "") != self.token:
+                    pending = int(header.get("size") or 0)
                     raise PermissionError("token 校验失败")
 
                 size = int(header.get("size") or 0)
                 if size <= 0 or size > MAX_BYTES:
                     raise ValueError("文件大小非法或超过 50MB")
+                pending = size
                 name = Path(str(header.get("name") or "job.pdf")).name or "job.pdf"
                 data = _recv_exact(conn, size)
 
@@ -155,14 +158,18 @@ class SilentPrintServer:
                 result = {"ok": True, "message": "已接收并发送打印：{}".format(name)}
                 conn.sendall(json.dumps(result, ensure_ascii=False).encode("utf-8"))
                 self._event("已接收 {}，来自 {}".format(name, addr[0]))
-        except Exception as exc:
-            self.last_error = str(exc)
-            logger.exception("处理静默打印任务失败")
-            try:
-                conn.sendall(json.dumps({"ok": False, "error": str(exc)},
-                                        ensure_ascii=False).encode("utf-8"))
-            except Exception:
-                pass
+            except Exception as exc:
+                self.last_error = str(exc)
+                logger.exception("处理静默打印任务失败")
+                try:
+                    if 0 < pending <= MAX_BYTES:
+                        # 排空剩余字节再回包：缓冲里有未读数据时半关连接
+                        # 会触发 RST，把错误响应冲掉，客户端只看到 10054
+                        _recv_exact(conn, pending)
+                    conn.sendall(json.dumps({"ok": False, "error": str(exc)},
+                                            ensure_ascii=False).encode("utf-8"))
+                except Exception:
+                    pass
 
     def _print_pdf(self, path: Path):
         _print_pdf_path(path, self.printer)

@@ -470,13 +470,13 @@ $rows = @();
 
 $roots = @(
 
-  [ordered]@{ hive = 'HKCU'; key = 'Software\Microsoft\Windows\CurrentVersion\Run'; label = 'HKCU\Run' },
+  [ordered]@{ hive = 'HKCU'; key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; label = 'HKCU\Run' },
 
-  [ordered]@{ hive = 'HKCU'; key = 'Software\Microsoft\Windows\CurrentVersion\RunOnce'; label = 'HKCU\RunOnce' },
+  [ordered]@{ hive = 'HKCU'; key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'; label = 'HKCU\RunOnce' },
 
-  [ordered]@{ hive = 'HKLM'; key = 'Software\Microsoft\Windows\CurrentVersion\Run'; label = 'HKLM\Run' },
+  [ordered]@{ hive = 'HKLM'; key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'; label = 'HKLM\Run' },
 
-  [ordered]@{ hive = 'HKLM'; key = 'Software\Microsoft\Windows\CurrentVersion\RunOnce'; label = 'HKLM\RunOnce' },
+  [ordered]@{ hive = 'HKLM'; key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce'; label = 'HKLM\RunOnce' },
 
 );
 
@@ -595,11 +595,11 @@ def collect_time_status() -> Dict[str, Any]:
 
         lower = line.lower()
 
-        if "源" in line and "source" in lower or "source" in lower:
+        if "source" in lower or ("源" in line and ":" in line):
 
             ntp_source = line.split(":", 1)[-1].strip() if ":" in line else ntp_source
 
-        if "层" in line and "stratum" in lower or "stratum" in lower:
+        if "stratum" in lower or ("层" in line and ":" in line):
 
             stratum = line.split(":", 1)[-1].strip() if ":" in line else stratum
 

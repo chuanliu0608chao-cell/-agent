@@ -8,6 +8,9 @@
 #
 # 历史坑：程序正在运行时 dist\PrinterAgentWeb.exe 被占用，旧脚本 Remove-Item 会直接抛错中断。
 # 现在改为：删不掉 dist 就自动构建到 staging\，两种产物都能用，不再让构建整体失败。
+# 历史坑：Windows PowerShell 5.1 下 $ErrorActionPreference="Stop" + 2>&1 会把 PyInstaller
+# 写到 stderr 的首行 INFO 日志当成终止错误，脚本中断而 python 子进程孤立在管道里挂死。
+# 因此调用 PyInstaller 前临时放宽 EAP，退出码仍用 $LASTEXITCODE 把关。
 $ErrorActionPreference = "Stop"
 $Py = "C:\Python312\python.exe"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -54,23 +57,29 @@ $Excludes = @(
 $ExcludeArgs = @()
 foreach ($m in $Excludes) { $ExcludeArgs += @('--exclude-module', $m) }
 
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 & $Py -m PyInstaller --noconfirm --onefile --console --name PrinterAgentHelper `
     --uac-admin `
     --distpath $DistPath `
     --collect-submodules core `
     @ExcludeArgs `
-    elevated_helper.py 2>&1
+    elevated_helper.py 2>&1 | Out-String
+$ErrorActionPreference = $prevEap
 if ($LASTEXITCODE -ne 0) { throw "Helper 打包失败: $LASTEXITCODE" }
 
 $WebIndex = Join-Path $Root "frontend\dist\index.html"
 if (Test-Path $WebIndex) {
     Write-Host "==> [2/2] 打包 Web 主程序 PrinterAgentWeb.exe ..." -ForegroundColor Cyan
-    & $Py -m PyInstaller --noconfirm --distpath $DistPath app_web.spec 2>&1
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $Py -m PyInstaller --noconfirm --distpath $DistPath app_web.spec 2>&1 | Out-String
+    $ErrorActionPreference = $prevEap
     if ($LASTEXITCODE -ne 0) { throw "Web 主程序打包失败: $LASTEXITCODE" }
 }
 else {
     Write-Host "==> [2/2] 跳过 Web 主程序：未找到 frontend\dist\index.html" -ForegroundColor Yellow
-    Write-Host "    请先执行：cd frontend; npm install; npm run build" -ForegroundColor Yellow
+    Write-Host "    请先执行：cd frontend-react; npm install; npm run build" -ForegroundColor Yellow
 }
 
 Write-Host "==> 打包完成，产物：" -ForegroundColor Green

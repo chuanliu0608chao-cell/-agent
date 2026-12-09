@@ -18,7 +18,7 @@ from app_log import get_logger
 
 logger = get_logger("driver_library")
 
-DEFAULT_ROOT = r"F:\U盘\打印相关\驱动和工具"
+DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\打印机驱动"
 
 FILE_KINDS = {
     ".exe": "installer", ".msi": "installer",
