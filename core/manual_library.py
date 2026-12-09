@@ -17,7 +17,8 @@ from core.paths import data_root
 
 logger = get_logger("manual_library")
 
-DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\维修资料"
+DEFAULT_SUBPATH = os.path.join("02-打印扫描", "维修资料")
+DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\维修资料"  # 历史兜底
 DRAFT_DIR = data_root() / "manual_drafts"
 
 KIND_EXT = {
@@ -38,7 +39,8 @@ def get_root() -> str:
     section = cfg.get("manual_library")
     if isinstance(section, dict) and section.get("root"):
         return str(section["root"])
-    return DEFAULT_ROOT
+    from core.paths import software_repo_root
+    return os.path.join(software_repo_root(), DEFAULT_SUBPATH)
 
 
 def set_root(path: str) -> None:

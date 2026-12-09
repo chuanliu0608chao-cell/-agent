@@ -19,7 +19,10 @@ from core.elevation import run_elevated_action
 
 logger = get_logger("print_studio")
 
-DEFAULT_XIUCAI = r"F:\收藏软件库\02-打印扫描\打印软件\云打印与共享\秀才USB打印服务器\秀才USB打印服务器.exe"
+DEFAULT_XIUCAI_SUBPATH = os.path.join(
+    "02-打印扫描", "打印软件", "云打印与共享",
+    "秀才USB打印服务器", "秀才USB打印服务器.exe")
+DEFAULT_XIUCAI = r"F:\收藏软件库\02-打印扫描\打印软件\云打印与共享\秀才USB打印服务器\秀才USB打印服务器.exe"  # 历史兜底
 XIUCAI_PRINT_PORT = 9100
 XIUCAI_FILE_PORT = 1314
 
@@ -37,7 +40,11 @@ def _section() -> Dict[str, Any]:
 
 
 def xiucai_path() -> str:
-    return str(_section().get("xiucai_path") or DEFAULT_XIUCAI)
+    configured = _section().get("xiucai_path")
+    if configured:
+        return str(configured)
+    from core.paths import software_repo_root
+    return os.path.join(software_repo_root(), DEFAULT_XIUCAI_SUBPATH)
 
 
 def set_xiucai_path(path: str) -> None:

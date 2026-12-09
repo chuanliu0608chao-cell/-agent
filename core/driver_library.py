@@ -18,7 +18,8 @@ from app_log import get_logger
 
 logger = get_logger("driver_library")
 
-DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\打印机驱动"
+DEFAULT_SUBPATH = os.path.join("02-打印扫描", "打印机驱动")
+DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\打印机驱动"  # 历史兜底
 
 FILE_KINDS = {
     ".exe": "installer", ".msi": "installer",
@@ -90,7 +91,8 @@ def get_root() -> str:
     section = cfg.get("driver_library")
     if isinstance(section, dict) and section.get("root"):
         return str(section["root"])
-    return DEFAULT_ROOT
+    from core.paths import software_repo_root
+    return os.path.join(software_repo_root(), DEFAULT_SUBPATH)
 
 
 def set_root(path: str) -> None:

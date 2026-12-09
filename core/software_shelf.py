@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import config as app_config
+from core.paths import software_repo_root
 
-DEFAULT_ROOT = r"F:\收藏软件库"
+DEFAULT_ROOT = r"F:\收藏软件库"  # 历史兜底，实际取值见 get_root()
 MAX_ENTRIES = 4000
 CACHE_TTL = 120
 
@@ -36,11 +37,7 @@ _CACHE: Dict[str, Any] = {"at": 0.0, "root": "", "items": []}
 
 
 def get_root() -> str:
-    cfg = app_config.load_config()
-    section = cfg.get("software_repo")
-    if isinstance(section, dict) and section.get("root"):
-        return str(section["root"])
-    return DEFAULT_ROOT
+    return software_repo_root()
 
 
 def set_root(path: str) -> Dict[str, Any]:

@@ -41,7 +41,8 @@ DEFAULT_CONFIG = {
     },
     "role": "unknown",
     "software_repo": {
-        "root": r"F:\收藏软件库",
+        # 留空：由 core.paths.software_repo_root() 自适应（U 盘便携版按 exe 同级找）
+        "root": "",
     },
 }
 

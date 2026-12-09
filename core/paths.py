@@ -87,3 +87,42 @@ def describe() -> Dict[str, Any]:
 def clear_cache() -> None:
     """测试或切换模式后强制重新判定。"""
     resolve.cache_clear()
+
+
+def agent_home() -> Path:
+    """程序根目录：便携模式为 U 盘上 exe 同级，开发模式为仓库根。
+
+    与 app_root() 的区别：launcher 把运行时解压到 LOCALAPPDATA，此时
+    app_root() 指向缓存目录；而 PRINTER_AGENT_HOME 由 launcher 在检测到
+    portable.flag 时注入，指向 U 盘 exe 同级，才是用户真正的数据/资源根。
+    """
+    explicit = os.environ.get(ENV_HOME, "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    return app_root()
+
+
+def software_repo_root() -> str:
+    """软件库根目录，按优先级自适应盘符：
+
+    1. 配置项 config.software_repo.root（目录存在时沿用，兼容已有 F: 用户）；
+    2. agent_home()/收藏软件库（U 盘便携版场景，盘符无关）；
+    3. 旧默认值 F:\\收藏软件库（历史兼容兜底）。
+    """
+    candidate = ""
+    try:
+        import config as app_config
+        cfg = app_config.load_config() or {}
+        section = cfg.get("software_repo")
+        if isinstance(section, dict):
+            candidate = str(section.get("root") or "").strip()
+    except Exception:
+        pass
+    if candidate and os.path.isdir(candidate):
+        return candidate
+
+    portable = agent_home() / "收藏软件库"
+    if portable.is_dir():
+        return str(portable)
+
+    return r"F:\收藏软件库"

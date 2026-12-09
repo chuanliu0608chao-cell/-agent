@@ -13,7 +13,8 @@ from app_log import get_logger
 
 logger = get_logger("cloud_print")
 
-DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\扫描与云打印\云打印方案（不常用）"
+DEFAULT_SUBPATH = os.path.join("02-打印扫描", "扫描与云打印", "云打印方案（不常用）")
+DEFAULT_ROOT = r"F:\收藏软件库\02-打印扫描\扫描与云打印\云打印方案（不常用）"  # 历史兜底
 KIND_EXT = {
     ".exe": "installer", ".msi": "installer", ".bat": "script", ".cmd": "script",
     ".pdf": "doc", ".txt": "doc", ".md": "doc",
@@ -26,7 +27,8 @@ def get_root() -> str:
     section = cfg.get("cloud_print")
     if isinstance(section, dict) and section.get("root"):
         return str(section["root"])
-    return DEFAULT_ROOT
+    from core.paths import software_repo_root
+    return os.path.join(software_repo_root(), DEFAULT_SUBPATH)
 
 
 def set_root(path: str) -> None:
