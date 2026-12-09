@@ -68,3 +68,56 @@ def test_parse_assistant_reply_normalizes_tool_calls():
     assert call["id"]
     assert call["function"]["name"] == "spooler_status"
     assert call["function"]["arguments"] == "{}"
+
+
+def test_parse_assistant_reply_generates_unique_ids():
+    """同一消息里多个缺 id 的调用不能撞 id（否则部分 API 拒收）。"""
+    message = Agent._parse_assistant_reply({
+        "tool_calls": [
+            {"name": "spooler_status", "arguments": {}},
+            {"name": "printer_list", "arguments": {}},
+        ],
+    })
+    ids = [call["id"] for call in message["tool_calls"]]
+    assert len(ids) == len(set(ids))
+
+
+def test_trim_history_respects_char_budget():
+    """超长上下文按字符预算裁剪，且从 user 边界开始，不拆散工具轮次。"""
+    from ai.agent import MAX_HISTORY_CHARS, SYSTEM_PROMPT
+
+    agent = Agent(engine=None)
+    big = "x" * 5000
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for i in range(12):
+        messages.append({"role": "user", "content": "问{}".format(i)})
+        messages.append({"role": "assistant", "content": big})
+    agent.messages = messages
+    agent._trim_history()
+
+    assert agent.messages[0]["role"] == "system"
+    assert agent.messages[1]["role"] == "user"
+    total = sum(len(str(m.get("content") or "")) for m in agent.messages[1:])
+    assert total <= MAX_HISTORY_CHARS
+
+
+def test_readonly_tool_result_cached_within_turn(monkeypatch):
+    """同轮内相同只读调用只执行一次；变更动作后缓存失效。"""
+    import ai.agent as mod
+
+    calls = {"read": 0}
+
+    def _read(_args):
+        calls["read"] += 1
+        return {"value": calls["read"]}
+
+    read_tool = mod.ToolDef(name="_t_read", description="r", parameters={},
+                            readonly=True, handler=_read)
+    monkeypatch.setitem(mod.TOOL_INDEX, "_t_read", read_tool)
+
+    agent = Agent(engine=None)
+    agent._turn_cache = {}
+    first = agent._execute_tool_call({"id": "1", "function": {"name": "_t_read", "arguments": "{}"}})
+    second = agent._execute_tool_call({"id": "2", "function": {"name": "_t_read", "arguments": "{}"}})
+    assert first == second
+    assert calls["read"] == 1

@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 MAX_STEPS = 14
 MAX_RESULT_CHARS = 2400
+# 历史总字符预算：超过后从最早的完整用户轮次开始丢弃，防止长工具输出撑爆上下文
+MAX_HISTORY_CHARS = 24000
 
 
 # ==========================================================================
@@ -1198,6 +1201,9 @@ class Agent:
         self.step_count = 0
         self._aborted = False
         self._events: List[Dict[str, Any]] = []
+        # 单轮只读工具结果缓存：同轮内相同调用直接复用，避免重复扫描；
+        # 任一变更动作执行后清空，保证后续读到的是最新状态。
+        self._turn_cache: Dict[str, str] = {}
 
     # ---------------------------------------------------------------- 会话
     def reset(self) -> None:
@@ -1209,15 +1215,37 @@ class Agent:
         self._aborted = True
 
     def _trim_history(self) -> None:
-        """控制上下文长度：保留 system，丢弃较早的完整轮次。"""
-        if len(self.messages) <= 60:
-            return
+        """控制上下文长度：保留 system，按条数与字符预算丢弃较早完整轮次。
+
+        只在 user 边界切分，保证不会把一条 tool_calls 与其 tool 结果拆开。
+        """
         head = self.messages[0]
         rest = self.messages[1:]
-        cut = max(0, len(rest) - 40)
-        while cut < len(rest) and rest[cut].get("role") != "user":
-            cut += 1
-        self.messages = [head] + rest[cut:]
+
+        # 1) 条数上限：超过 60 条，保留最后约 40 条（从最近的 user 起）
+        if len(rest) > 59:
+            cut = max(0, len(rest) - 40)
+            while cut < len(rest) and rest[cut].get("role") != "user":
+                cut += 1
+            rest = rest[cut:]
+
+        # 2) 字符预算：从最早的轮次开始丢，直到总量达标
+        def _chars(messages: List[Dict[str, Any]]) -> int:
+            total = 0
+            for msg in messages:
+                total += len(str(msg.get("content") or ""))
+                for call in msg.get("tool_calls") or []:
+                    total += len(str(call))
+            return total
+
+        while len(rest) > 1 and _chars(rest) > MAX_HISTORY_CHARS:
+            # 找到下一个 user 边界再整体丢弃一轮
+            cut = 1
+            while cut < len(rest) and rest[cut].get("role") != "user":
+                cut += 1
+            rest = rest[cut:]
+
+        self.messages = [head] + rest
 
     # ---------------------------------------------------------------- 主循环
     def chat(self, user_message: str, allow_mutating: bool = True) -> List[Dict[str, Any]]:
@@ -1225,6 +1253,7 @@ class Agent:
         self._aborted = False
         self.step_count = 0
         self._events = []
+        self._turn_cache = {}
         self._trim_history()
 
         text = str(user_message or "").strip()
@@ -1336,6 +1365,25 @@ class Agent:
             return "未知工具 `{}`。可用工具：{}".format(
                 name, ", ".join(sorted(TOOL_INDEX.keys())))
 
+        # 只读工具：同轮内相同调用直接复用结果，避免模型重复扫描浪费步骤
+        cache_key = ""
+        if tool.readonly:
+            try:
+                cache_key = "{}|{}".format(name, json.dumps(args, sort_keys=True, ensure_ascii=False))
+            except Exception:
+                cache_key = ""
+            cached = self._turn_cache.get(cache_key)
+            if cached is not None:
+                self._emit({
+                    "type": "tool_result",
+                    "id": call_id,
+                    "tool": name,
+                    "summary": "复用本轮结果：" + cached[:140],
+                    "result": cached,
+                    "cached": True,
+                })
+                return cached
+
         risk = tool.risk
         detail = tool.description
         if tool.risk_resolver is not None:
@@ -1397,6 +1445,11 @@ class Agent:
             return "工具 `{}` 执行异常：{}".format(name, exc)
 
         formatted = self._format_tool_result(name, result)
+        if tool.readonly and cache_key:
+            self._turn_cache[cache_key] = formatted
+        elif not tool.readonly:
+            # 变更动作后系统状态已变，丢弃同轮只读缓存
+            self._turn_cache.clear()
         self._emit({
             "type": "tool_result",
             "id": call_id,
@@ -1475,7 +1528,7 @@ class Agent:
                 lines.append("  {} @ {} {}".format(
                     row.get("snapshot_id") or "?", row.get("created_at") or "?",
                     row.get("reason") or ""))
-            return "\n".join(lines)
+            return self._truncate("\n".join(lines))
 
         if tool_name == "bsod_scan" and isinstance(result, dict):
             dumps = result.get("dumps") or []
@@ -1563,7 +1616,8 @@ class Agent:
         # 统一成 OpenAI 格式：补 id/type，arguments 统一成 JSON 字符串
         for tool_call in tool_calls:
             if not tool_call.get("id"):
-                tool_call["id"] = "call_{}".format(int(time.time() * 1000))
+                # 用 uuid 而非毫秒时间戳，避免同一条消息里多个调用 id 碰撞
+                tool_call["id"] = "call_{}".format(uuid.uuid4().hex[:12])
             if not tool_call.get("type"):
                 tool_call["type"] = "function"
             if "function" not in tool_call and "name" in tool_call:
