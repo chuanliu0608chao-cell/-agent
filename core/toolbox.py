@@ -694,6 +694,22 @@ TOOL_ACTIONS: List[Dict[str, Any]] = [
         "reversible": True,
         "requires_elevation": True,
     },
+    {
+        "id": "restart_explorer",
+        "name": "重启资源管理器（修复任务栏/桌面卡死）",
+        "risk": "low",
+        "description": "结束并重新启动 explorer.exe，刷新任务栏、桌面图标与文件资源管理器。仅重启外壳进程，不改注册表、不删文件；已打开的文件夹窗口会关闭。",
+        "command": (
+            "Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; "
+            "Start-Sleep -Milliseconds 900; "
+            "if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }; "
+            "Start-Sleep -Milliseconds 600; 'OK'"
+        ),
+        "verify": "if (Get-Process explorer -ErrorAction SilentlyContinue) { 'Running' } else { 'Stopped' }",
+        "verify_expected": "Running",
+        "reversible": True,
+        "requires_elevation": True,
+    },
 ]
 
 # --------------------------------------------------------------------------
@@ -1081,6 +1097,14 @@ _ROLLBACK_PROFILE: Dict[str, Dict[str, Any]] = {
         "rollback_plan_id": "manual-optim-revert",
         "rollback_limits": "可 powercfg -setactive 切回平衡/原方案；重复方案可用 powercfg -delete 清理",
         "rollback_evidence": "powercfg 可切回原方案；未实机验证，assessment pending",
+    },
+    "restart_explorer": {
+        "rollback_level": "FULL",
+        "rollback_assessment": "verified",
+        "rollback_required": True,
+        "rollback_plan_id": "restart-explorer",
+        "rollback_limits": "无持久修改；仅重启外壳进程，系统会自动拉起 explorer（也可用任务管理器手动启动）",
+        "rollback_evidence": "无注册表/文件改动，重启即恢复；与既有动作执行机制一致",
     },
 }
 

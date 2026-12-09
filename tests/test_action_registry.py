@@ -50,9 +50,9 @@ def test_query_static_actions_unchanged():
 
 
 def test_query_toolbox_actions():
-    """验收：工具箱 27 个动作查询正常。"""
+    """验收：工具箱 42 个动作查询正常。"""
     ids = [a["id"] for a in _tool_actions()]
-    assert len(ids) == 41
+    assert len(ids) == 42
     for aid in ids:
         assert get_action_by_id(aid) is not None
 
@@ -69,7 +69,7 @@ def test_registry_has_no_duplicate_ids():
     """验收：三类动作 ID 无冲突（validate_registry 通过）。"""
     result = validate_registry()
     assert result["ok"] is True
-    assert result["total"] == 67
+    assert result["total"] == 68
     assert result["conflicts"] == {}
 
 
@@ -83,7 +83,7 @@ def test_list_all_actions_covers_three_sources():
         assert a.get("action_source") in ("static", "toolbox", "rea"), a["id"]
         by_source.setdefault(a["action_source"], []).append(a["id"])
     assert len(by_source["static"]) == 20
-    assert len(by_source["toolbox"]) == 41
+    assert len(by_source["toolbox"]) == 42
     assert len(by_source["rea"]) == 6
 
 

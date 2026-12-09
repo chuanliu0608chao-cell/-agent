@@ -21,6 +21,8 @@ TOOLS: Dict[str, Dict[str, str]] = {
     "task_manager": {"label": "任务管理器", "target": "taskmgr.exe"},
     "event_viewer": {"label": "事件查看器", "target": "eventvwr.msc"},
     "system_info": {"label": "系统信息", "target": "msinfo32.exe"},
+    "dxdiag": {"label": "DirectX 诊断", "target": "dxdiag.exe"},
+    "programs": {"label": "程序和功能", "target": "appwiz.cpl"},
     "temp_folder": {"label": "临时文件夹", "target": ""},
 }
 

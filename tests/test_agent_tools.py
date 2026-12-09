@@ -177,3 +177,21 @@ def test_fallback_tool_result_is_compact_json():
     text = agent._format_tool_result("unknown_tool", {"a": 1, "b": [1, 2, 3]})
     assert "\n" not in text
     assert " " not in text
+
+
+def test_restart_explorer_action_present_and_safe():
+    from core.toolbox import get_tool_action
+    action = get_tool_action("restart_explorer")
+    assert action is not None
+    assert action["risk"] == "low"
+    assert "explorer" in action["command"].lower()
+    assert action["verify_expected"] == "Running"
+    assert action["rollback_level"] == "FULL"
+
+
+def test_system_tools_include_dxdiag_and_programs():
+    from core.system_tools import TOOLS, list_tools
+    keys = {item["key"] for item in list_tools()}
+    assert {"dxdiag", "programs"} <= keys
+    assert TOOLS["dxdiag"]["target"] == "dxdiag.exe"
+    assert TOOLS["programs"]["target"] == "appwiz.cpl"
