@@ -5,6 +5,7 @@ import { Sidebar } from './layout/Sidebar'
 import { TopBar } from './layout/TopBar'
 import { ContextPanel } from './layout/ContextPanel'
 import { CommandPalette } from './layout/CommandPalette'
+import { DynamicIsland } from './layout/DynamicIsland'
 import * as api from './lib/api'
 import { AgentView } from './views/AgentView'
 import { WorkspaceView } from './views/WorkspaceView'
@@ -76,6 +77,7 @@ function Shell() {
         </div>
       </div>
       <CommandPalette />
+      <DynamicIsland />
     </div>
   )
 }

@@ -53,12 +53,12 @@ export function Sidebar() {
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-[236px] shrink-0 flex-col border-r border-line bg-panel/95 backdrop-blur-xl transition-transform lg:static lg:translate-x-0',
+          'glass fixed inset-y-0 left-0 z-40 flex w-[236px] shrink-0 flex-col border-r border-line transition-transform lg:static lg:translate-x-0',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
         <div className="flex items-center gap-3 px-4 pb-3 pt-4">
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-[0_10px_22px_-10px_rgba(99,102,241,.9)]">
+          <div className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-accent via-accent to-accent-2 text-white shadow-[0_12px_26px_-10px_rgb(var(--accent))]">
             <Printer size={20} />
           </div>
           <div className="min-w-0 flex-1">

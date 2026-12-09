@@ -16,6 +16,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import * as api from '../lib/api'
+import { invalidateAll } from '../lib/bridge'
 import { cn, msg } from '../lib/utils'
 import {
   Button,
@@ -225,7 +226,7 @@ export function ToolboxView() {
               className="h-9 w-56 pl-8"
             />
           </div>
-          <Button size="sm" variant="secondary" onClick={load}>
+          <Button size="sm" variant="secondary" onClick={() => { invalidateAll(); load() }}>
             <RefreshCw size={14} className={cn(loading && 'animate-spin')} /> 刷新
           </Button>
         </div>

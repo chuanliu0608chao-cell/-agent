@@ -53,7 +53,7 @@ export function TopBar() {
   return (
     <header
       style={isElectron ? DRAG : undefined}
-      className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-panel/70 px-4 backdrop-blur-xl sm:px-5"
+      className="glass flex h-14 shrink-0 items-center gap-3 border-b border-line px-4 sm:px-5"
     >
       <IconButton
         className="lg:hidden"

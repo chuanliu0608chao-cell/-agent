@@ -15,6 +15,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import * as api from '../lib/api'
+import { invalidateAll } from '../lib/bridge'
 import { cn, msg } from '../lib/utils'
 import { Button, Card, Chip, IconButton, SectionHead, Stat } from '../components/ui'
 
@@ -159,7 +160,7 @@ export function WorkspaceView() {
               title="我的打印机"
               desc="测试页用于实际输出验证：系统状态正常不等于能打出纸。"
               extra={
-                <IconButton aria-label="刷新" onClick={load}>
+                <IconButton aria-label="刷新" onClick={() => { invalidateAll(); load() }}>
                   <RefreshCw size={15} className={cn(loading && 'animate-spin')} />
                 </IconButton>
               }
