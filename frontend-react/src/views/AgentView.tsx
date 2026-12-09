@@ -18,6 +18,7 @@ import { cn, msg, nowTime, useBridgeReady } from '../lib/utils'
 import { useAppStore } from '../store/app'
 import { Markdown } from '../components/Markdown'
 import { Button, Chip, IconButton, Input, Modal, RiskChip } from '../components/ui'
+import agentHero from '../assets/agent_hero.png'
 
 type RowKind = 'user' | 'assistant' | 'tool' | 'error'
 
@@ -366,6 +367,11 @@ export function AgentView() {
         <div className="mx-auto w-full max-w-3xl px-5 py-8">
           {empty ? (
             <div className="fade-in">
+              <div className="relative mb-7 overflow-hidden rounded-2xl border border-line shadow-soft">
+                <img src={agentHero} alt="" className="w-full" />
+                <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/5" />
+              </div>
+
               <div className="flex items-center gap-3">
                 <div className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-[0_12px_26px_-12px_rgba(99,102,241,.9)]">
                   <Sparkles size={20} />
