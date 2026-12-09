@@ -2,11 +2,15 @@
 # 生成更新源 manifest.json：对 dist 下两个运行时 exe 算 SHA256 与大小。
 #
 # 用法：
-#   powershell -ExecutionPolicy Bypass -File make_release.ps1 -BaseUrl https://HOST/update
-# 产物：release/manifest.json（与 BaseUrl/<版本>/<exe> 对应）
-# 说明：本脚本只生成清单，不负责上传；上传方式由用户自行决定（公开仓库/Gitee/自建/网盘）。
+#   通用托管：  make_release.ps1 -BaseUrl https://HOST/update
+#               → exe url = https://HOST/update/<版本>/<exe>
+#   Gitee Release：make_release.ps1 -ExeUrlBase https://gitee.com/OWNER/REPO/releases/download/v5.0.0
+#               → exe url = .../download/v5.0.0/<exe>（附件扁平，不带版本子目录）
+# 产物：release/manifest.json
+# 说明：本脚本只生成清单，不负责上传；上传方式由用户自行决定。
 param(
-    [string]$BaseUrl = ''
+    [string]$BaseUrl = '',
+    [string]$ExeUrlBase = ''
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,16 +27,25 @@ foreach ($n in $Names) {
     if (-not (Test-Path (Join-Path 'dist' $n))) { throw "缺少 dist\$n，请先运行 build.ps1" }
 }
 
-if (-not $BaseUrl) { $BaseUrl = 'https://HOST/update' }
+$ExeUrlBase = $ExeUrlBase.TrimEnd('/')
 $BaseUrl = $BaseUrl.TrimEnd('/')
+if ($ExeUrlBase) {
+    $Layout = 'release'
+} elseif ($BaseUrl) {
+    $Layout = 'nested'
+} else {
+    $BaseUrl = 'https://HOST/update'
+    $Layout = 'nested'
+}
 
 $files = @{}
 foreach ($n in $Names) {
     $path = Join-Path 'dist' $n
     $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLower()
     $size = (Get-Item $path).Length
+    $url = if ($Layout -eq 'release') { "$ExeUrlBase/$n" } else { "$BaseUrl/$Version/$n" }
     $files[$n] = @{
-        url    = "$BaseUrl/$Version/$n"
+        url    = $url
         sha256 = $hash
         size   = $size
     }
@@ -54,7 +67,17 @@ Write-Host "版本: $Version" -ForegroundColor Cyan
 foreach ($n in $Names) {
     Write-Host ("  {0}  {1}  {2} bytes" -f $n, $files[$n].sha256.Substring(0, 16), $files[$n].size) -ForegroundColor DarkGray
 }
-Write-Host "==> 请将 dist 下两个 exe 与 manifest.json 按以下结构上传到 BaseUrl：" -ForegroundColor Yellow
-Write-Host "    $BaseUrl/manifest.json"
-Write-Host "    $BaseUrl/$Version/PrinterAgentWeb.exe"
-Write-Host "    $BaseUrl/$Version/PrinterAgentHelper.exe"
+if ($Layout -eq 'release') {
+    Write-Host "==> Gitee Release 模式。请这样做：" -ForegroundColor Yellow
+    Write-Host "    1) 在 Gitee 建公开仓库，创建 Release，标签用 v$Version"
+    Write-Host "    2) 把 dist 下两个 exe 作为 Release 附件上传（单文件需 <100MB）"
+    Write-Host "    3) 把 release/manifest.json 提交到仓库某个路径，用它的 raw 直链作为更新源"
+    Write-Host "       例：https://gitee.com/OWNER/REPO/raw/main/update/manifest.json"
+    Write-Host "    程序设置里填上面这个 raw 地址即可。exe 下载地址已写入 manifest：" -ForegroundColor DarkGray
+    foreach ($n in $Names) { Write-Host "      $($files[$n].url)" -ForegroundColor DarkGray }
+} else {
+    Write-Host "==> 请将 dist 下两个 exe 与 manifest.json 按以下结构上传到 BaseUrl：" -ForegroundColor Yellow
+    Write-Host "    $BaseUrl/manifest.json"
+    Write-Host "    $BaseUrl/$Version/PrinterAgentWeb.exe"
+    Write-Host "    $BaseUrl/$Version/PrinterAgentHelper.exe"
+}
