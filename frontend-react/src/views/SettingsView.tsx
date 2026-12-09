@@ -32,20 +32,25 @@ export function SettingsView() {
   const [toast, setToast] = useState('')
   const [sys, setSys] = useState<Awaited<ReturnType<typeof api.systemInfo>> | null>(null)
   const [audit, setAudit] = useState<api.ElevationAuditItem[]>([])
+  const [updateUrl, setUpdateUrl] = useState('')
+  const [updateInfo, setUpdateInfo] = useState<api.UpdateCheckResult | null>(null)
+  const [updating, setUpdating] = useState(false)
 
   useEffect(() => {
     async function boot() {
       try {
-        const [cfg, info, auditRes, boot] = await Promise.all([
+        const [cfg, info, auditRes, boot, updateCfg] = await Promise.all([
           api.getAiConfig(),
           api.systemInfo(),
           api.elevationAudit(20),
           api.getBootstrap(),
+          api.getUpdateConfig(),
         ])
         if (cfg.ok) setAi(cfg.config)
         if (info.ok) setSys(info)
         if (auditRes.ok) setAudit(auditRes.items || [])
         if (boot.ok) setRole(boot.app?.role || 'unknown')
+        if (updateCfg.ok) setUpdateUrl(updateCfg.manifest_url || '')
       } catch (err) {
         setError(msg(err))
       }
@@ -299,6 +304,97 @@ export function SettingsView() {
             前端已迁移到 React 18 + Vite + Tailwind CSS + Zustand + Framer Motion；桌面壳仍为 pywebview，兼容 Win7 / 32 位客户机的 WebView2 环境。
             所有诊断与变更动作仍由 Python 后端白名单执行，前端只负责呈现与确认。
           </p>
+
+          <div className="mt-4 border-t border-line pt-4">
+            <div className="flex items-center gap-2">
+              <RefreshCw size={14} className="text-accent" />
+              <SectionHead title="联网更新" desc="从自定义更新源下载新版运行时（重启生效）" />
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              更新源需为可匿名访问的 HTTPS 地址，指向一个 manifest.json；仅更新本机运行时，不替换 U 盘启动器。
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Input
+                className="min-w-[260px] flex-1"
+                value={updateUrl}
+                onChange={(e) => setUpdateUrl(e.target.value)}
+                placeholder="https://example.com/update/manifest.json"
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={updating}
+                onClick={async () => {
+                  setBusy('updatecfg')
+                  try {
+                    const res = await api.setUpdateConfig(updateUrl)
+                    if (res.ok) flash('已保存更新源')
+                    else flash(msg(res.error || '保存失败'))
+                  } catch (err) {
+                    flash(msg(err))
+                  } finally {
+                    setBusy('')
+                  }
+                }}
+              >
+                保存地址
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={updating || !updateUrl}
+                onClick={async () => {
+                  setUpdating(true)
+                  try {
+                    const res = await api.checkUpdate()
+                    setUpdateInfo(res)
+                    if (!res.ok) flash(msg(res.error || '检查失败'))
+                  } catch (err) {
+                    flash(msg(err))
+                  } finally {
+                    setUpdating(false)
+                  }
+                }}
+              >
+                {updating ? <Spinner /> : null} 检查更新
+              </Button>
+              {updateInfo?.ok && updateInfo.update_available ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={updating}
+                  onClick={async () => {
+                    setUpdating(true)
+                    try {
+                      const res = await api.downloadUpdate(updateInfo.manifest || {})
+                      if (res.ok) flash(`已下载 ${res.version || ''}，重启程序后生效`)
+                      else flash(msg(res.error || '下载失败'))
+                    } catch (err) {
+                      flash(msg(err))
+                    } finally {
+                      setUpdating(false)
+                    }
+                  }}
+                >
+                  {updating ? <Spinner /> : null} 下载更新
+                </Button>
+              ) : null}
+            </div>
+            {updateInfo ? (
+              <div className="mt-2 text-[11px] leading-relaxed">
+                {updateInfo.ok ? (
+                  <Chip tone={updateInfo.update_available ? 'warn' : 'ok'}>
+                    当前 {updateInfo.current || '?'} · 最新 {updateInfo.latest || '?'} · {updateInfo.update_available ? '有新版本' : '已是最新'}
+                  </Chip>
+                ) : (
+                  <ErrorNote>{updateInfo.error || '检查失败'}</ErrorNote>
+                )}
+                {updateInfo.ok && updateInfo.notes ? (
+                  <p className="mt-1 text-muted">更新说明：{updateInfo.notes}</p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </Card>
       </div>
     </div>

@@ -44,6 +44,12 @@ DEFAULT_CONFIG = {
         # 留空：由 core.paths.software_repo_root() 自适应（U 盘便携版按 exe 同级找）
         "root": "",
     },
+    "update": {
+        # 更新源 manifest URL（需 HTTPS 匿名直链）；留空则更新功能给出提示
+        "manifest_url": "",
+        # 仅开发调试用：允许 http:// 的更新源
+        "allow_insecure": False,
+    },
 }
 
 

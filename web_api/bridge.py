@@ -752,5 +752,51 @@ class Bridge(_BaseBridge):
             return {"ok": False, "error": "未选择目录"}
         return self.software_shelf_set_root(path)
 
+    # ---------------------------------------------------------------- 更新 ___
+    def check_update(self) -> Dict[str, Any]:
+        """检查更新源是否有新版本（只读）。"""
+        try:
+            from core import updater
+            return updater.check_update()
+        except Exception as exc:
+            return {"ok": False, "error": "检查更新失败：{}".format(exc)}
+
+    def download_update(self, manifest: Any = None) -> Dict[str, Any]:
+        """下载并校验新版本运行时 exe；manifest 由 check_update 返回。"""
+        try:
+            from core import updater
+            if not isinstance(manifest, dict):
+                return {"ok": False, "error": "manifest 无效，请先检查更新"}
+            return updater.download_update(manifest)
+        except Exception as exc:
+            return {"ok": False, "error": "下载更新失败：{}".format(exc)}
+
+    def get_update_config(self) -> Dict[str, Any]:
+        """读取更新源配置。"""
+        try:
+            from core import updater
+            return {"ok": True, "manifest_url": updater._manifest_url(),
+                    "allow_insecure": updater._allow_insecure(),
+                    "installed": updater.list_installed()}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def set_update_config(self, manifest_url: str = "", allow_insecure: Any = False) -> Dict[str, Any]:
+        """保存更新源配置。"""
+        try:
+            import config as app_config
+            cfg = app_config.load_config()
+            section = cfg.get("update")
+            if not isinstance(section, dict):
+                section = {}
+                cfg["update"] = section
+            section["manifest_url"] = str(manifest_url or "").strip()
+            section["allow_insecure"] = bool(allow_insecure)
+            app_config.save_config(cfg)
+            return {"ok": True, "manifest_url": section["manifest_url"],
+                    "allow_insecure": section["allow_insecure"]}
+        except Exception as exc:
+            return {"ok": False, "error": "保存更新配置失败：{}".format(exc)}
+
 
 __all__ = ["Bridge"]

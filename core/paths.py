@@ -74,6 +74,15 @@ def data_root() -> Path:
     return Path(resolve()["root"])
 
 
+def runtime_root() -> Path:
+    """运行时版本目录根：launcher 与更新器共用的唯一版本根。
+
+    注意：运行时缓存始终写本机 LOCALAPPDATA（解压快、U 盘只读也能跑），
+    与便携数据目录 PortableData 分开；更新器下载的 exe 也落这里。
+    """
+    return _local_root() / "runtime"
+
+
 def is_portable() -> bool:
     return resolve()["mode"] == "portable"
 

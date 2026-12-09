@@ -12,15 +12,18 @@
 - 不做安装、不写注册表、不建快捷方式。
 """
 import os
+import re
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import Optional
 
-from core.paths import ENV_HOME, FLAG_NAME, PORTABLE_DIR
+from core.paths import ENV_HOME, FLAG_NAME, PORTABLE_DIR, runtime_root
 from version import APP_VERSION
 
 FILES = ("PrinterAgentWeb.exe", "PrinterAgentHelper.exe")
+_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 
 def _exe_dir() -> Path:
@@ -51,22 +54,53 @@ def child_env() -> dict:
     return env
 
 
+def _payload_dir() -> Path:
+    """payload 内嵌版本对应的运行时目录（重打包/首次解压固定落这里）。"""
+    return runtime_root() / APP_VERSION
+
+
+def _version_key(value: str) -> tuple:
+    match = _VERSION_RE.match(str(value))
+    return tuple(int(x) for x in match.groups()) if match else (-1,)
+
+
 def _runtime_dir() -> Path:
-    root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    return root / "PrinterAgent" / "runtime" / APP_VERSION
+    """返回最高有效版本目录。
+
+    优先级：更新器下载的版本目录（runtime/<版本>，带 .ready 且两 exe 齐全）
+    > payload 内嵌版本目录。这样"下载更新、重启生效"不需要替换 launcher 自身。
+    """
+    root = runtime_root()
+    best: tuple = (-1,)
+    best_dir: Optional[Path] = None
+    try:
+        for child in root.iterdir():
+            key = _version_key(child.name)
+            if key <= (-1,) or not child.is_dir():
+                continue
+            if not (child / ".ready").is_file():
+                continue
+            if not all((child / name).is_file() and (child / name).stat().st_size > 0
+                       for name in FILES):
+                continue
+            if key > best:
+                best, best_dir = key, child
+    except OSError:
+        pass
+    return best_dir if best_dir is not None else _payload_dir()
 
 
 def _payload() -> Path:
     return _meipass() / "payload.zip"
 
 
-def _runtime_ready() -> bool:
-    """缓存可用条件：payload 里的 exe 都在，且大小与 payload 记录一致。
+def _payload_ready() -> bool:
+    """payload 内嵌版本缓存可用：exe 都在，且大小与 payload 记录一致。
 
     版本号不变但 exe 重打包（内容/大小变化）时，旧缓存一律视为失效，
     避免用户拿到上一轮的旧程序。缺 .ready 标记但文件齐全时顺手补写。
     """
-    target = _runtime_dir()
+    target = _payload_dir()
     try:
         payload = _payload()
         if not payload.is_file():
@@ -90,20 +124,29 @@ def _runtime_ready() -> bool:
     return True
 
 
-def _ensure_runtime(progress=None) -> Path:
+def _runtime_ready() -> bool:
+    """是否有可直接启动的运行时（payload 缓存或更新器下载的版本）。"""
     target = _runtime_dir()
-    if _runtime_ready():
-        return target
-    target.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(_payload()) as archive:
-        infos = archive.infolist()
-        total = len(infos)
-        for index, info in enumerate(infos, 1):
-            archive.extract(info, target)
-            if progress:
-                progress(index, total)
-    (target / ".ready").write_text("ok", encoding="utf-8")
-    return target
+    if all((target / name).is_file() and (target / name).stat().st_size > 0
+           for name in FILES):
+        return True
+    return _payload_ready()
+
+
+def _ensure_runtime(progress=None) -> Path:
+    """把 payload 解压到内嵌版本目录，返回应启动的运行时目录。"""
+    if not _payload_ready():
+        target = _payload_dir()
+        target.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(_payload()) as archive:
+            infos = archive.infolist()
+            total = len(infos)
+            for index, info in enumerate(infos, 1):
+                archive.extract(info, target)
+                if progress:
+                    progress(index, total)
+        (target / ".ready").write_text("ok", encoding="utf-8")
+    return _runtime_dir()
 
 
 def _show_splash_and_extract() -> Path:

@@ -2548,3 +2548,48 @@ export function agentCancel(runId: string) {
 export function agentReset() {
   return call<{ ok: boolean; error?: string }>('agent_reset')
 }
+
+// ------------------------------------------------------------------ 联网更新
+export interface UpdateCheckResult {
+  ok: boolean
+  current?: string
+  latest?: string
+  update_available?: boolean
+  notes?: string
+  manifest?: Record<string, unknown>
+  error?: string
+}
+
+export interface UpdateDownloadResult {
+  ok: boolean
+  version?: string
+  path?: string
+  cached?: boolean
+  error?: string
+}
+
+export interface UpdateConfigResult {
+  ok: boolean
+  manifest_url?: string
+  allow_insecure?: boolean
+  installed?: { version: string; path: string }[]
+  error?: string
+}
+
+export function checkUpdate() {
+  return call<UpdateCheckResult>('check_update')
+}
+
+export function downloadUpdate(manifest: Record<string, unknown>) {
+  return call<UpdateDownloadResult>('download_update', manifest)
+}
+
+export function getUpdateConfig() {
+  return call<UpdateConfigResult>('get_update_config')
+}
+
+export function setUpdateConfig(manifestUrl: string, allowInsecure = false) {
+  return call<{ ok: boolean; manifest_url?: string; allow_insecure?: boolean; error?: string }>(
+    'set_update_config', manifestUrl, allowInsecure,
+  )
+}
