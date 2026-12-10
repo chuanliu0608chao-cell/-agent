@@ -565,6 +565,40 @@ export function openDriverUrl(url: string) {
   return call<{ ok: boolean; error?: string }>('open_driver_url', url)
 }
 
+export interface NewPrinterMatch {
+  name: string
+  path: string
+  rel: string
+  kind: string
+  size: number
+}
+
+export interface NewPrinterStep {
+  title: string
+  detail: string
+}
+
+export interface NewPrinterGuideResult {
+  ok: boolean
+  error?: string
+  model?: string
+  installed?: { name: string; driver: string; port: string; shared: boolean }[]
+  devices?: { name: string; instance_id: string; status: string; class: string; problem?: number | null }[]
+  candidates?: string[]
+  brand?: string
+  official_link?: string
+  portals?: Record<string, string>
+  matches?: NewPrinterMatch[]
+  library_root?: string
+  steps?: NewPrinterStep[]
+  note?: string
+  library_error?: string
+}
+
+export function newPrinterGuide(model = '') {
+  return call<NewPrinterGuideResult>('new_printer_guide', model)
+}
+
 // ------------------------------------------------------------------ 鎵撳嵃鏈?// 打印
 export interface PrinterItem {
   name: string

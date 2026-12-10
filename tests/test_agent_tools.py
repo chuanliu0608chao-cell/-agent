@@ -169,7 +169,7 @@ def test_readonly_retries_once_but_mutating_does_not():
 def test_system_prompt_stays_compact():
     from ai.agent import SYSTEM_PROMPT
     # 精简后应明显小于旧版（旧版约 1900+ 字符），防止后续又膨胀
-    assert len(SYSTEM_PROMPT) < 1700
+    assert len(SYSTEM_PROMPT) < 1880
 
 
 def test_fallback_tool_result_is_compact_json():

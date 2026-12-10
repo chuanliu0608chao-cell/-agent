@@ -75,7 +75,7 @@ const CACHEABLE = new Set<string>([
   'get_actions', 'list_snapshots', 'snapshot_capabilities', 'knowledge_list',
   'print_jobs', 'local_printer_ips', 'experience_list', 'experience_stats',
   'scan_devices', 'scan_config', 'scan_folder_info',
-  'get_ai_config', 'ai_status', 'get_bootstrap', 'catalog_status',
+  'new_printer_guide', 'oneprinter_status', 'get_ai_config', 'ai_status', 'get_bootstrap', 'catalog_status',
   'system_info', 'elevation_audit', 'get_update_config', 'get_theme',
   'remote_list_services', 'remote_list_processes', 'remote_disk_health',
   'remote_batch_asset', 'probe_shares', 'share_repair_list_backups',

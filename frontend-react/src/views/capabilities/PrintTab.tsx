@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { FileUp, Pause, Play, Printer, RefreshCw, RotateCcw, Send, Star, XCircle } from 'lucide-react'
+import { ExternalLink, FileUp, FolderOpen, Pause, Play, Printer, RefreshCw, RotateCcw, Search, Send, Star, XCircle } from 'lucide-react'
 import * as api from '../../lib/api'
 import { cn, msg } from '../../lib/utils'
-import { Button, Card, Chip, ErrorNote, SectionHead, Select, Spinner } from '../../components/ui'
+import { Button, Card, Chip, ErrorNote, Input, SectionHead, Select, Spinner } from '../../components/ui'
 
 export function PrintTab() {
   const [printers, setPrinters] = useState<api.PrinterItem[]>([])
@@ -12,6 +12,9 @@ export function PrintTab() {
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState('')
+  const [guide, setGuide] = useState<api.NewPrinterGuideResult | null>(null)
+  const [guideLoading, setGuideLoading] = useState(false)
+  const [guideModel, setGuideModel] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -80,6 +83,29 @@ export function PrintTab() {
     setTimeout(() => setToast(''), 3200)
   }
 
+  async function runGuide(model = guideModel) {
+    setGuideLoading(true)
+    const res = await api.newPrinterGuide(model.trim()).catch(() => null)
+    setGuide(res || { ok: false, error: '生成新机安装指引失败' })
+    setGuideLoading(false)
+  }
+
+  async function openMatched(path: string) {
+    // select=true：只在资源管理器里定位文件，不直接运行安装包
+    const res = await api.openDriver(path, true).catch(() => null)
+    if (res && !res.ok) flash(res.error || '打开失败')
+  }
+
+  async function installMatched(path: string) {
+    const res = await api.installDriver(path).catch(() => null)
+    flash(res?.ok ? res.message || '已启动安装程序' : res?.error || '启动安装失败')
+  }
+
+  async function openOfficial(url: string) {
+    const res = await api.openDriverUrl(url).catch(() => null)
+    if (res && !res.ok) flash(res.error || '打开失败')
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -96,6 +122,101 @@ export function PrintTab() {
 
       {error ? <ErrorNote>{error}</ErrorNote> : null}
       {toast ? <div className="rounded-lg bg-accent-soft px-3 py-2 text-xs text-accent">{toast}</div> : null}
+
+      <Card className="p-5">
+        <SectionHead
+          title="新机安装"
+          desc="识别本机/新接打印机，优先匹配本地驱动；没有就打开厂商官网下载。只读，不自动安装。"
+          extra={
+            <Button size="sm" variant="secondary" onClick={() => runGuide()} disabled={guideLoading}>
+              <RefreshCw size={13} className={cn(guideLoading && 'animate-spin')} /> 重新识别
+            </Button>
+          }
+        />
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Input
+            value={guideModel}
+            onChange={(event) => setGuideModel(event.target.value)}
+            placeholder="可选：输入型号，如 HP LaserJet M1005"
+            className="w-72"
+          />
+          <Button size="sm" variant="primary" onClick={() => runGuide(guideModel)} disabled={guideLoading}>
+            {guideLoading ? <Spinner className="h-3 w-3" /> : <Search size={13} />} 识别 / 匹配驱动
+          </Button>
+        </div>
+
+        {guide && !guide.ok ? (
+          <div className="mt-3">
+            <ErrorNote>{guide.error || '识别失败'}</ErrorNote>
+          </div>
+        ) : null}
+
+        {guide?.ok ? (
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            <div className="rounded-xl border border-line bg-bg/50 p-4">
+              <div className="text-xs font-semibold text-ink">识别结果</div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {(guide.candidates || []).length ? (guide.candidates || []).map((item) => (
+                  <Chip key={item} tone="accent">{item}</Chip>
+                )) : (
+                  <span className="text-[11px] text-muted">未识别到具体型号，可在上方手动输入型号再识别。</span>
+                )}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                <span>已装打印机 {guide.installed?.length || 0} 台</span>
+                {guide.devices?.length ? <span>设备 {guide.devices.length} 个</span> : null}
+                {guide.brand ? <span>品牌：{guide.brand}</span> : null}
+              </div>
+              {guide.official_link ? (
+                <Button size="sm" variant="secondary" className="mt-3" onClick={() => openOfficial(guide.official_link!)}>
+                  <ExternalLink size={13} /> 打开{guide.brand || ''}官网驱动页
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="rounded-xl border border-line bg-bg/50 p-4">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-ink">本地驱动匹配</div>
+                <Chip tone="muted">{guide.matches?.length || 0}</Chip>
+              </div>
+              <div className="mt-2 space-y-2">
+                {(guide.matches || []).map((match) => (
+                  <div key={match.path} className="rounded-lg border border-line bg-card px-3 py-2">
+                    <div className="truncate text-[11px] font-medium text-ink" title={match.name}>{match.name}</div>
+                    <div className="truncate text-[10px] text-muted" title={match.rel}>{match.rel}</div>
+                    <div className="mt-1.5 flex gap-1.5">
+                      <Button size="sm" variant="ghost" onClick={() => openMatched(match.path)}>
+                        <FolderOpen size={12} /> 打开位置
+                      </Button>
+                      <Button size="sm" variant="soft" onClick={() => installMatched(match.path)}>安装</Button>
+                    </div>
+                  </div>
+                ))}
+                {!(guide.matches || []).length ? (
+                  <p className="rounded-lg border border-dashed border-line py-5 text-center text-[11px] text-muted">
+                    本地库没有匹配项{guide.official_link ? '，请用“官网驱动页”下载' : '，请到品牌官网按型号下载'}。
+                  </p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-line bg-bg/50 p-4 lg:col-span-2">
+              <div className="text-xs font-semibold text-ink">安装步骤</div>
+              <ol className="mt-2 space-y-1.5">
+                {(guide.steps || []).map((step, index) => (
+                  <li key={step.title} className="flex gap-2 text-[11px] text-muted">
+                    <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-accent-soft text-[9px] font-semibold text-accent">
+                      {index + 1}
+                    </span>
+                    <span><span className="font-medium text-ink">{step.title}</span>：{step.detail}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+        ) : null}
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_1.4fr]">
         <Card className="p-4">

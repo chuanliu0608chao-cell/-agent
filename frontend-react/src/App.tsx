@@ -7,6 +7,7 @@ import { ContextPanel } from './layout/ContextPanel'
 import { CommandPalette } from './layout/CommandPalette'
 import { DynamicIsland } from './layout/DynamicIsland'
 import { KeepAliveRoutes } from './layout/KeepAliveRoutes'
+import { Backdrop } from './layout/Backdrop'
 import * as api from './lib/api'
 import { useAppStore } from './store/app'
 
@@ -48,16 +49,19 @@ function UpdateBanner() {
 
 function Shell() {
   return (
-    <div className="flex h-full overflow-hidden bg-bg">
-      <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <UpdateBanner />
-        <TopBar />
-        <div className="relative flex min-h-0 flex-1">
-          <main className="min-w-0 flex-1 overflow-hidden">
-            <KeepAliveRoutes />
-          </main>
-          <ContextPanel />
+    <div className="relative h-full overflow-hidden">
+      <Backdrop />
+      <div className="relative z-10 flex h-full">
+        <Sidebar />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <UpdateBanner />
+          <TopBar />
+          <div className="relative flex min-h-0 flex-1">
+            <main className="min-w-0 flex-1 overflow-hidden">
+              <KeepAliveRoutes />
+            </main>
+            <ContextPanel />
+          </div>
         </div>
       </div>
       <CommandPalette />

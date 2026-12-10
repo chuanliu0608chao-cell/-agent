@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Tabs } from '../components/ui'
 import { cn } from '../lib/utils'
 import { DiagnoseTab } from './capabilities/DiagnoseTab'
@@ -40,9 +40,10 @@ const TAB_VIEWS: Record<TabKey, () => ReactNode> = {
 }
 
 export function CapabilitiesView() {
-  const params = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
-  const current = (TABS.some((item) => item.value === params.tab) ? params.tab : 'diagnose') as TabKey
+  const seg = location.pathname.split('/')[2] || ''
+  const current = (TABS.some((item) => item.value === seg) ? seg : 'diagnose') as TabKey
   const [visited, setVisited] = useState<TabKey[]>([current])
 
   useEffect(() => {

@@ -133,6 +133,23 @@ class Bridge:
         self._agent_lock = threading.Lock()
     def attach_window(self, window: Any) -> None:
         self._window = window
+        try:
+            from core import oneprinter_print
+            oneprinter_print.set_picker(self._pick_oneprinter_files)
+        except Exception:
+            pass
+
+    def _pick_oneprinter_files(self) -> list:
+        if self._window is None:
+            return []
+        try:
+            import webview
+            picked = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=True,
+                file_types=('可打印文件 (*.pdf;*.docx;*.xlsx;*.jpg;*.jpeg;*.png)',))
+        except Exception:
+            return []
+        return list(picked or [])
     def get_bootstrap(self) -> Dict[str, Any]:
         cfg = app_config.load_config()
         ui = cfg.get("ui") or {}
@@ -291,6 +308,31 @@ class Bridge:
             "categories": sorted({i["category"] for i in items if i.get("category")}),
             "links": {"brands": brand_links(), "portals": portals()},
         }
+
+    def new_printer_guide(self, model: str = "") -> Dict[str, Any]:
+        """新机安装向导（只读）：识别设备、匹配本地驱动、给官方下载页。"""
+        try:
+            from core.new_printer import guide
+            return guide(str(model or ""))
+        except Exception as exc:
+            return {"ok": False, "error": "生成新机安装指引失败：{}".format(exc)}
+
+    def oneprinter_status(self) -> Dict[str, Any]:
+        """OnePrinter 状态探测（只读）：是否收录/运行/端口/接口。"""
+        try:
+            from core.oneprinter import status
+            return status()
+        except Exception as exc:
+            return {"ok": False, "error": "检查 OnePrinter 状态失败：{}".format(exc)}
+
+    def oneprinter_print(self, copies: Any = 1) -> Dict[str, Any]:
+        """打开文件选择框并调用 OnePrinter 打印（需用户确认后由 Agent 调用）。"""
+        try:
+            from core.oneprinter_print import pick_and_print
+            return pick_and_print(int(copies or 1))
+        except Exception as exc:
+            return {"ok": False, "error": "OnePrinter 打印失败：{}".format(exc)}
+
     def set_driver_root(self, path: str) -> Dict[str, Any]:
         try:
             from core.driver_library import set_root

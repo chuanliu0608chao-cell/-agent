@@ -59,19 +59,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 多巴胺光晕背景（苹果式柔和渐变），内容在其上 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(42% 38% at 10% -4%, rgb(var(--accent) / 0.20), transparent 70%),
-    radial-gradient(34% 30% at 92% 4%, rgb(var(--accent-2) / 0.14), transparent 72%),
-    radial-gradient(34% 34% at 52% 108%, rgb(var(--accent-3) / 0.12), transparent 72%);
-}
-
+/* 光晕背景由 Backdrop 组件渲染（支持动态），这里只保留层级 */
 #root {
   position: relative;
   z-index: 1;
@@ -210,6 +198,61 @@ button {
 @keyframes fadein {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* 动态光晕背景（呼吸 + 漂移） */
+@keyframes aurora-drift {
+  0% { transform: translate3d(-4%, -2%, 0) scale(1); }
+  50% { transform: translate3d(5%, 4%, 0) scale(1.18); }
+  100% { transform: translate3d(-2%, 5%, 0) scale(1.06); }
+}
+@keyframes aurora-breathe {
+  0%, 100% { opacity: 0.20; }
+  50% { opacity: 0.34; }
+}
+
+.aurora-blob {
+  position: absolute;
+  width: 46vw;
+  height: 46vw;
+  border-radius: 9999px;
+  mix-blend-mode: screen;
+  opacity: 0.45;
+  will-change: transform, opacity;
+  animation: aurora-drift 24s ease-in-out infinite alternate,
+             aurora-breathe 9s ease-in-out infinite;
+}
+.aurora-blob.a {
+  left: -8vw;
+  top: -10vh;
+  background: radial-gradient(circle, rgb(var(--accent) / 0.75), transparent 65%);
+}
+.aurora-blob.b {
+  right: -10vw;
+  top: 8vh;
+  background: radial-gradient(circle, rgb(var(--accent-2) / 0.6), transparent 65%);
+  animation-duration: 30s, 11s;
+  animation-delay: -8s, -3s;
+}
+.aurora-blob.c {
+  left: 20vw;
+  bottom: -18vh;
+  background: radial-gradient(circle, rgb(var(--accent-3) / 0.55), transparent 65%);
+  animation-duration: 36s, 13s;
+  animation-delay: -14s, -6s;
+}
+
+/* 浅色主题：正常混合 + 稍高透明度，保证能看到 */
+:root:not(.dark) .aurora-blob {
+  mix-blend-mode: normal;
+  opacity: 0.38;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-blob {
+    animation: none;
+    opacity: 0.22;
+  }
 }
 
 .thinking-dot {

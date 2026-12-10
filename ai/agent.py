@@ -71,6 +71,21 @@ def _driver_list(_args: Dict[str, Any]) -> Any:
     return drivers()
 
 
+def _new_printer_guide(args: Dict[str, Any]) -> Any:
+    from core.new_printer import guide
+    return guide(str(args.get("model") or ""))
+
+
+def _oneprinter_status(_args: Dict[str, Any]) -> Any:
+    from core.oneprinter import status
+    return status()
+
+
+def _oneprinter_print(args: Dict[str, Any]) -> Any:
+    from core.oneprinter_print import pick_and_print
+    return pick_and_print(int(args.get("copies") or 1))
+
+
 def _job_list(_args: Dict[str, Any]) -> Any:
     from core.toolbox import jobs
     return jobs()
@@ -842,6 +857,31 @@ READONLY_TOOLS: List[ToolDef] = [
         },
         handler=_locate_app_data,
     ),
+    ToolDef(
+        name="new_printer_guide",
+        description=(
+            "新机安装向导（只读）：识别已连接/未安装的打印机设备与型号，匹配本地驱动库；"
+            "缺驱动时给出厂商官方下载页和分步安装指引。不下载、不安装。"
+            "用户说“新买的打印机不会装/怎么装驱动”时先调用它。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "description": "可选，用户提供的打印机型号，如 HP LaserJet M1005"},
+            },
+            "required": [],
+        },
+        handler=_new_printer_guide,
+    ),
+    ToolDef(
+        name="oneprinter_status",
+        description=(
+            "检查 OnePrinter 打印共享软件的状态（只读）：软件库是否收录、是否在运行、"
+            "10081/10082 端口和本地接口是否可用。用户问共享打印、批量打印、远程打印时先查。"
+        ),
+        parameters={"type": "object", "properties": {}},
+        handler=_oneprinter_status,
+    ),
 ]
 
 
@@ -1081,6 +1121,24 @@ MUTATING_TOOLS: List[ToolDef] = [
         risk="low",
         handler=_launch_ext_tool,
     ),
+    ToolDef(
+        name="oneprinter_print",
+        description=(
+            "通过 OnePrinter 批量打印用户在文件选择框里选中的文件。执行时会弹出选择框；"
+            "仅支持 pdf/docx/xlsx/jpg/png，单文件≤20MB、总量≤60MB、最多 30 个、PDF≤200 页；"
+            "只发送到 127.0.0.1 的 OnePrinter 接口，不接受 URL。每次调用都会先让用户确认。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "copies": {"type": "integer", "description": "份数，默认 1，最多 20"},
+            },
+        },
+        readonly=False,
+        risk="medium",
+        detail_resolver=lambda args: "将打开文件选择框，并把选中的文件通过 OnePrinter 打印（仅本地 127.0.0.1）",
+        handler=_oneprinter_print,
+    ),
 ]
 
 
@@ -1155,11 +1213,15 @@ SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务打印机、电�
 - 错误码：knowledge_search，再结合 run_diagnosis；不确定动作：action_catalog 查，不自创 id。
 - 优化/开荒：optimization_advice，按定位给建议，不把全部优化项都推荐。
 - 找软件/装工具：software_search 取真实路径 → software_launch（会弹确认），不编造路径。
+- 新机安装：用户说“新买的打印机不会装/驱动怎么装”时，先调 new_printer_guide（识别型号+匹配本地驱动+给官网下载页），再按它返回的步骤引导；不要编造下载链接。
+- 共享/批量/远程打印：先 oneprinter_status 查状态；没装就推荐 OnePrinter（13-优质软件），只给路径步骤，不启动。
+- 批量打印本地文件：用 oneprinter_print（弹选择框+每次确认，只连 127.0.0.1，只收 pdf/docx/xlsx/jpg/png，≤20MB/个，不收 URL）。
 - 具体诉求（磁盘满/文件乱/某工具）：software_capability 查能力目录 → software_search 取路径 → software_launch。只说“建议用 XX”而不给路径步骤不合格。
 
 优质软件（默认建议；用户明确说“打开/用 XX”才 software_launch，执行仍在窗口由用户确认）：
 - MangoDisk（13-优质软件）：磁盘深度清理（系统/应用/浏览器/AI/开发工具缓存、构建产物、Windows 更新与日志，可跳过可取消）、容量/分区/SMART/坏道、克隆/格式化（高风险）。用于磁盘满、C 盘不足、垃圾多、磁盘健康、分区克隆；格式化/分区/克隆先提醒备份、看清磁盘。
 - 轻羽归档 LeafTidy（13-优质软件\\轻羽归档，同目录 geodata 必须保留）：文件照片整理、批量重命名、MD5 查重、照片去 EXIF 定位并按离线地名库分类、清 Thumbs.db。用于文件乱、照片整理、批量改名、找重复、照片脱敏、按地点归类；会移动/改名/删重复，提醒先预览、可撤回。
+- OnePrinter（13-优质软件）：共享/批量/远程打印。一台机器接打印机，其他电脑/手机用客户端或小程序打印；支持批量/静默/模板/自助与本地接口 127.0.0.1:10081/print。用于多机共享、打印店、批量票据；只给路径步骤不启动，外网共享提醒权限。
 - 打开后只引导窗口操作，不声称清理/整理/安装/格式化已完成。
 
 边界：工具只覆盖系统/硬件/网络/日志/打印/软件库，不读用户文件内容，不声称看到“电脑里的一切”；用户问隐私文件时说明范围。90-敏感工具 的激活/授权修复、抢票类不打开、不讲解。
@@ -1610,6 +1672,63 @@ class Agent:
 
         if tool_name == "detect_windows_version" and isinstance(result, dict):
             return self._format_action_result(result)
+
+        if tool_name == "new_printer_guide" and isinstance(result, dict):
+            candidates = result.get("candidates") or []
+            matches = result.get("matches") or []
+            lines = ["识别到：" + ("；".join(str(x) for x in candidates) if candidates
+                                   else "（未识别到具体型号，可让用户提供型号）")]
+            if result.get("brand"):
+                lines.append("品牌：{}".format(result["brand"]))
+            if matches:
+                lines.append("本地驱动匹配 {} 个：".format(len(matches)))
+                for row in matches[:4]:
+                    lines.append("  - {}（{}）".format(row.get("name") or "", row.get("rel") or ""))
+            else:
+                lines.append("本地驱动库没有匹配项。")
+            if result.get("official_link"):
+                lines.append("官方驱动页：{}".format(result["official_link"]))
+            steps = result.get("steps") or []
+            if steps:
+                lines.append("安装步骤：")
+                for index, step in enumerate(steps, 1):
+                    lines.append("  {}. {}：{}".format(
+                        index, step.get("title") or "", step.get("detail") or ""))
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "oneprinter_status" and isinstance(result, dict):
+            lines = [
+                "软件库收录：" + ("是（{}）".format(result.get("exe_path")) if result.get("installed") else "否"),
+                "运行中：" + (
+                    "是" + ("（{}，PID {}）".format(result.get("process"), result.get("pid"))
+                            if result.get("process") else "")
+                    if result.get("running") else "否"
+                ),
+            ]
+            ports = result.get("ports") or []
+            lines.append("监听端口：" + (", ".join(str(p) for p in ports) if ports else "无 10081/10082 监听"))
+            lines.append("本地接口：" + (
+                "可访问 :{}（HTTP {}）".format(result.get("http_port"), result.get("http_status"))
+                if result.get("http_reachable") else "无响应"
+            ))
+            if not result.get("installed"):
+                lines.append("建议：软件库没有 OnePrinter 安装包，可让用户从 Gitee 下载后放进 13-优质软件。")
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "oneprinter_print" and isinstance(result, dict):
+            if result.get("cancelled"):
+                return "用户取消了文件选择，未打印。"
+            if not result.get("ok") and result.get("error"):
+                return "打印失败：{}".format(result["error"])
+            lines = ["已提交 {}/{} 个文件到 OnePrinter（份数 {}）".format(
+                result.get("ok_count", 0), result.get("total", 0), result.get("copies", 1))]
+            for row in (result.get("results") or [])[:20]:
+                detail = row.get("status") or row.get("error") or ""
+                lines.append("  - [{}] {} {}".format(
+                    "成功" if row.get("ok") else "失败", row.get("name") or "", detail))
+            if result.get("audit"):
+                lines.append("审计日志：{}".format(result["audit"]))
+            return self._truncate("\n".join(lines))
 
         try:
             # 紧凑 JSON（无缩进空白），同样信息量更省 token
