@@ -2,10 +2,11 @@
 import json
 
 import core.system_checkup as sc
+import core.checkup_collect as cc  # 采集实现在子模块，打桩要落在该模块上
 
 
 def _patch_json(monkeypatch, payload):
-    monkeypatch.setattr(sc, "_json", lambda *a, **k: payload)
+    monkeypatch.setattr(cc, "_json", lambda *a, **k: payload)
 
 
 def test_group_events_groups_and_limits_samples():
@@ -126,7 +127,7 @@ def test_collect_time_status_parses_w32tm(monkeypatch):
             "Stratum: 3 (secondary reference)\r\n"
             "Source: time.windows.com,0x9\r\n"
         )
-    monkeypatch.setattr(sc, "run_ps", fake_run)
+    monkeypatch.setattr(cc, "run_ps", fake_run)
     out = sc.collect_time_status()
     assert out["ok"] is True
     assert out["timezone"] == "China Standard Time"
@@ -136,7 +137,7 @@ def test_collect_time_status_parses_w32tm(monkeypatch):
 
 
 def test_collect_time_status_local_cmos_not_synced(monkeypatch):
-    monkeypatch.setattr(sc, "run_ps", lambda cmd, timeout=30: "China Standard Time" if cmd.startswith("tzutil") else "Source: Local CMOS Clock")
+    monkeypatch.setattr(cc, "run_ps", lambda cmd, timeout=30: "China Standard Time" if cmd.startswith("tzutil") else "Source: Local CMOS Clock")
     out = sc.collect_time_status()
     assert out["synced"] is False
 

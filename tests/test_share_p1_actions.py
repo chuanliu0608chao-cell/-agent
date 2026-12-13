@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """P1：主机端来宾共享成对动作 + 局域网主机发现（只读）。"""
 import core.toolbox as tb
+import core.toolbox_query as tbq  # 打桩要落在符号真正被查找的模块上
 from core.actions import HIGH_ACTIONS, MEDIUM_ACTIONS, get_action_by_id, list_all_actions
 
 
@@ -62,8 +63,8 @@ def test_p1_actions_visible_in_global_whitelist():
 
 
 def test_lan_hosts_merges_hostname_mac_and_shares(monkeypatch):
-    monkeypatch.setattr(tb, "scan_lan", lambda prefix, timeout_ms=350: ["192.168.1.10", "192.168.1.20"])
-    monkeypatch.setattr(tb, "neighbors", lambda: [
+    monkeypatch.setattr(tbq, "scan_lan", lambda prefix, timeout_ms=350: ["192.168.1.10", "192.168.1.20"])
+    monkeypatch.setattr(tbq, "neighbors", lambda: [
         {"IPAddress": "192.168.1.10", "LinkLayerAddress": "AA-BB-CC-DD-EE-FF"},
     ])
     captured = {}
@@ -75,7 +76,7 @@ def test_lan_hosts_merges_hostname_mac_and_shares(monkeypatch):
             {"ip": "192.168.1.20", "hostname": "", "shares": []},
         ]
 
-    monkeypatch.setattr(tb, "_json", fake_json)
+    monkeypatch.setattr(tbq, "_json", fake_json)
     rows = tb.lan_hosts("192.168.1.")
     assert rows == [
         {"ip": "192.168.1.10", "hostname": "PC-A",
@@ -88,12 +89,12 @@ def test_lan_hosts_merges_hostname_mac_and_shares(monkeypatch):
 
 
 def test_lan_hosts_returns_empty_when_no_host_alive(monkeypatch):
-    monkeypatch.setattr(tb, "scan_lan", lambda prefix, timeout_ms=350: [])
+    monkeypatch.setattr(tbq, "scan_lan", lambda prefix, timeout_ms=350: [])
     assert tb.lan_hosts("192.168.1.") == []
 
 
 def test_lan_hosts_rejects_non_ip_scan_results(monkeypatch):
-    monkeypatch.setattr(tb, "scan_lan", lambda prefix, timeout_ms=350: [
+    monkeypatch.setattr(tbq, "scan_lan", lambda prefix, timeout_ms=350: [
         "192.168.1.10'; Remove-Item C:\\ -Recurse; '", "not-an-ip",
     ])
     called = {"json": False}
@@ -102,21 +103,21 @@ def test_lan_hosts_rejects_non_ip_scan_results(monkeypatch):
         called["json"] = True
         return []
 
-    monkeypatch.setattr(tb, "_json", fake_json)
+    monkeypatch.setattr(tbq, "_json", fake_json)
     assert tb.lan_hosts("192.168.1.") == []
     assert called["json"] is False
 
 
 def test_lan_hosts_without_shares_uses_zero_limit(monkeypatch):
-    monkeypatch.setattr(tb, "scan_lan", lambda prefix, timeout_ms=350: ["192.168.1.10"])
-    monkeypatch.setattr(tb, "neighbors", lambda: [])
+    monkeypatch.setattr(tbq, "scan_lan", lambda prefix, timeout_ms=350: ["192.168.1.10"])
+    monkeypatch.setattr(tbq, "neighbors", lambda: [])
     captured = {}
 
     def fake_json(cmd, timeout=40):
         captured["cmd"] = cmd
         return [{"ip": "192.168.1.10", "hostname": "PC-A", "shares": []}]
 
-    monkeypatch.setattr(tb, "_json", fake_json)
+    monkeypatch.setattr(tbq, "_json", fake_json)
     rows = tb.lan_hosts("192.168.1.", with_shares=False)
     assert rows[0]["shares"] == []
     assert "$tried -lt 0" in captured["cmd"]
