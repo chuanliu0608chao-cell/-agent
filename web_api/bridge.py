@@ -24,6 +24,9 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from typing import Any, Dict, List
 
+import config as app_config
+import version
+
 _HERE = Path(__file__).resolve().parent
 _IMPL_PATH = _HERE / "_bridge_impl.pyc"
 _IMPL_NAME = "web_api._bridge_impl"
@@ -72,6 +75,50 @@ class Bridge(_BaseBridge):
             nav.append({**group, "items": items})
         data["nav"] = nav
         return data
+
+    # ------------------------------------------------------------ 系统信息
+    def system_info(self) -> Dict[str, Any]:
+        """覆盖 pyc 里的同名方法（该实现必抛 NameError）。
+
+        pyc 版 system_info 的字节码里引用了 storage_info()，但这个符号在早前
+        重构中已从 core 删除，pyc 却没重编 —— 调用即 ``NameError: name
+        'storage_info' is not defined``，设置页的系统信息区整块拿不到数据。
+
+        这里按原字节码的字段名与顺序重写，仅把 storage 换成 core.paths.describe()
+        （返回 mode/root/fallback/reason/printer_agent_home，与前端 StorageInfo 一致）。
+        """
+        try:
+            import platform
+            import socket
+
+            cfg = app_config.load_config()
+            ai = cfg.get("ai") or {}
+            try:
+                from core.elevation import is_admin
+                elevated = bool(is_admin())
+            except Exception:
+                elevated = False
+            try:
+                from core.paths import describe
+                storage = describe()
+            except Exception as exc:
+                storage = {"mode": "unknown", "root": "", "fallback": True,
+                           "reason": "读取存储位置失败：{}".format(exc)}
+            return {
+                "ok": True,
+                "config_path": str(app_config.CONFIG_FILE),
+                "config_dir": str(app_config.CONFIG_DIR),
+                "storage": storage,
+                "host_name": socket.gethostname(),
+                "os": "{} {}".format(platform.system(), platform.release()),
+                "python": platform.python_version(),
+                "elevated": elevated,
+                "ai_mode": str(ai.get("mode") or "offline"),
+                "role": str(cfg.get("role") or "unknown"),
+                "version": version.APP_VERSION,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": "读取系统信息失败：{}".format(exc)}
 
     # ------------------------------------------------------------ 无边框窗口
     # frameless 窗口没有系统标题栏，最小化/最大化/关闭全靠前端按钮调用这些桥方法。

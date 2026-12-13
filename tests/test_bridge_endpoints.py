@@ -232,3 +232,56 @@ def test_window_methods_attached(bridge):
     finally:
         desktop_window.work_area = original
     assert "minimize" in win.calls and "destroy" in win.calls
+
+
+# ---------------------------------------------------------------- 系统信息
+# 回归背景：pyc 版 system_info 引用了已删除的 storage_info()，调用必抛 NameError，
+# 设置页「系统信息」整块渲染不出来。bridge.py 里做了覆盖实现，这里锁住返回结构。
+_SYSTEM_INFO_KEYS = ("ok", "config_path", "config_dir", "storage", "host_name",
+                     "os", "python", "elevated", "ai_mode", "role", "version")
+
+
+def test_system_info_returns_frontend_fields(bridge):
+    import json
+
+    import version
+
+    info = bridge.system_info()
+    assert info["ok"] is True, info
+    for key in _SYSTEM_INFO_KEYS:
+        assert key in info, "缺少字段 {}".format(key)
+    # 前端按 StorageInfo 消费：mode/root/fallback 必备
+    storage = info["storage"]
+    assert isinstance(storage, dict)
+    assert storage.get("mode") in ("portable", "local", "unknown")
+    assert isinstance(storage.get("root"), str)
+    assert isinstance(storage.get("fallback"), bool)
+    assert info["version"] == version.APP_VERSION
+    # pywebview 要求返回值可 JSON 序列化
+    assert json.loads(json.dumps(info, ensure_ascii=False))["ok"] is True
+
+
+def test_system_info_paths_point_to_real_config(bridge):
+    from pathlib import Path
+
+    info = bridge.system_info()
+    config_path = Path(info["config_path"])
+    assert config_path.name == "config.json"
+    assert Path(info["config_dir"]) == config_path.parent
+    assert isinstance(info["elevated"], bool)
+    assert info["ai_mode"] in ("offline", "cloud")
+
+
+def test_system_info_survives_storage_failure(bridge, monkeypatch):
+    from core import paths
+
+    def boom():
+        raise RuntimeError("模拟存储探测失败")
+
+    monkeypatch.setattr(paths, "describe", boom)
+    info = bridge.system_info()
+    # 存储探测失败不应把整个接口打挂，退化成 unknown 并说明原因
+    assert info["ok"] is True
+    assert info["storage"]["mode"] == "unknown"
+    assert info["storage"]["fallback"] is True
+    assert "模拟存储探测失败" in info["storage"]["reason"]
