@@ -8,6 +8,8 @@ AI 引擎：云端 OpenAI 兼容 API + 本地 Ollama
 - 新增 chat(messages, tools=...) 供智能体对话使用，返回统一的 assistant 消息结构；
 - analyze() 保持原行为，仍只输出分析文本。
 """
+from __future__ import annotations
+
 import json
 import urllib.error
 import urllib.request
@@ -17,7 +19,7 @@ from config import get_ai_config
 
 
 class AIEngine:
-    def __init__(self, config: Dict[str, Any] | None = None):
+    def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config or get_ai_config()
 
     # ------------------------------------------------------------------ 分析
@@ -200,23 +202,73 @@ class AIEngine:
             return "Ollama 调用失败：{}".format(e)
 
     # ------------------------------------------------------------------ 连接测试
+    @staticmethod
+    def list_models(base_url: str, api_key: str, timeout: int = 15) -> List[str]:
+        """列出服务端可用模型 id。注意：部分网关的 /models 只校验请求头是否存在，
+        任何非空密钥都返回 200，因此不能用它判断密钥是否有效。"""
+        req = urllib.request.Request(
+            base_url.rstrip("/") + "/models",
+            headers={"Authorization": "Bearer " + api_key},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return [str(m.get("id") or "") for m in (data.get("data") or []) if m.get("id")]
+
     def test_connection(self) -> Tuple[bool, str]:
         mode = self.config.get("mode", "offline")
         if mode == "cloud":
-            if not self.config.get("api_key"):
+            key = str(self.config.get("api_key") or "").strip()
+            if not key:
                 return False, "未配置 API Key"
             base = str(self.config.get("base_url") or "").rstrip("/")
+            model = str(self.config.get("model") or "agnes-2.5-flash").strip()
+            if not base:
+                return False, "云端 Base URL 未配置"
+
+            # 1) 先看模型清单：模型名写错时给出可用列表，比直接对话报错更好排查
             try:
-                req = urllib.request.Request(
-                    base + "/models",
-                    headers={"Authorization": "Bearer " + str(self.config["api_key"])},
-                    method="GET",
-                )
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    json.loads(resp.read().decode("utf-8"))
-                return True, "云端 API 连接成功"
+                models = self.list_models(base, key)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    return False, "云端 API 鉴权失败（HTTP {}）：API Key 无效或已过期".format(exc.code)
+                return False, "云端 API 连接失败（HTTP {}）：{}".format(exc.code, exc.reason)
             except Exception as exc:
-                return False, "云端 API 连接失败：{}".format(exc)
+                reason = getattr(exc, "reason", exc)
+                return False, "云端 API 连接失败（网络/TLS）：{}".format(reason)
+            if models and model not in models:
+                return False, "模型名不存在：{}。该账号可用模型：{}".format(
+                    model, "、".join(models[:12]))
+
+            # 2) 真实发一次最小对话。密钥错误时 /models 仍会返回 200，
+            #    只有真正对话才会暴露 401，因此这一步不能省。
+            try:
+                data = self._post_json(
+                    base + "/chat/completions",
+                    {
+                        "model": model,
+                        "messages": [{"role": "user", "content": "ping"}],
+                        "max_tokens": 8,
+                        "temperature": 0,
+                    },
+                    {"Authorization": "Bearer " + key},
+                    timeout=30,
+                )
+            except RuntimeError as exc:
+                text = str(exc)
+                if "401" in text or "403" in text:
+                    return False, "API Key 无效或已过期（{}）".format(text[:160])
+                return False, "云端 API 调用失败：{}".format(text[:160])
+            except Exception as exc:
+                return False, "云端 API 调用失败：{}".format(str(exc)[:160])
+
+            choices = data.get("choices") or []
+            msg = (choices[0] or {}).get("message") if choices else {}
+            content = str((msg or {}).get("content") or "")
+            if not choices:
+                return False, "云端返回结构异常：{}".format(
+                    json.dumps(data, ensure_ascii=False)[:160])
+            return True, "云端 API 连接成功（模型 {}，回复 {} 字）".format(model, len(content))
         url = str(self.config.get("ollama_url") or "http://localhost:11434").rstrip("/")
         try:
             with urllib.request.urlopen(url + "/api/tags", timeout=5) as resp:

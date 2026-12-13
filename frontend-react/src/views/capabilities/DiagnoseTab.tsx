@@ -1,10 +1,39 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, AlertTriangle, HardDriveDownload, HeartPulse, Play, ShieldCheck } from 'lucide-react'
+import { Activity, AlertTriangle, Check, Copy, HardDriveDownload, HeartPulse, Play, ShieldCheck } from 'lucide-react'
 import * as api from '../../lib/api'
-import { cn, msg } from '../../lib/utils'
+import { cn, copyText, msg } from '../../lib/utils'
 import { Button, Card, Chip, ErrorNote, SectionHead, Spinner } from '../../components/ui'
 
 type Running = '' | 'diagnosis' | 'checkup' | 'system' | 'bsod'
+
+const VERDICT_LABEL: Record<string, string> = {
+  pass: '通过', warn: '警告', fail: '失败', unknown: '未知', info: '信息',
+}
+
+/** 把诊断结果拼成纯文本，方便贴到微信/工单里。 */
+function buildDiagnosisText(d: api.DiagnosisResult): string {
+  const lines: string[] = []
+  const layers = d.layers || []
+  const cnt = { PASS: 0, WARN: 0, FAIL: 0, UNKNOWN: 0 } as Record<string, number>
+  layers.forEach((l) => { const k = String(l.verdict || '').toUpperCase(); cnt[k] = (cnt[k] || 0) + 1 })
+  lines.push('【PrinterAgent 诊断报告】')
+  lines.push(`时间：${d.timestamp ? new Date(d.timestamp).toLocaleString('zh-CN') : new Date().toLocaleString('zh-CN')}`)
+  lines.push(`总体：${d.overall}（通过 ${cnt.PASS} / 警告 ${cnt.WARN} / 失败 ${cnt.FAIL}${cnt.UNKNOWN ? ` / 未知 ${cnt.UNKNOWN}` : ''}）`)
+  lines.push(`环境：打印机 ${d.summary?.printers ?? 0} · 驱动 ${d.summary?.drivers ?? 0} · 端口 ${d.summary?.ports ?? 0} · 队列 ${d.summary?.jobs ?? 0}`)
+  lines.push(`耗时：${d.elapsed_ms} ms`)
+  lines.push('')
+  layers.forEach((layer, index) => {
+    const label = VERDICT_LABEL[String(layer.verdict || '').toLowerCase()] || String(layer.verdict || '信息')
+    lines.push(`${index + 1}. [${label}] ${layer.name}`)
+    if (layer.detail) lines.push(`   现象：${layer.detail}`)
+    if (layer.suggestion?.step) lines.push(`   建议：${layer.suggestion.step}`)
+    if (layer.suggestion?.action_name) lines.push(`   处置动作：${layer.suggestion.action_name}`)
+  })
+  if (!layers.length) lines.push('（没有发现异常项）')
+  lines.push('')
+  lines.push('—— 由 PrinterAgent 生成，处置前请核对现场。')
+  return lines.join('\n')
+}
 
 const VERDICT: Record<string, { tone: 'ok' | 'warn' | 'bad' | 'muted'; label: string }> = {
   pass: { tone: 'ok', label: '通过' },
@@ -23,6 +52,15 @@ export function DiagnoseTab() {
   const [running, setRunning] = useState<Running>('')
   const [active, setActive] = useState<Running>('diagnosis')
   const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+
+  const copyReport = useCallback(async () => {
+    if (!diagnosis) return
+    const ok = await copyText(buildDiagnosisText(diagnosis))
+    setCopied(ok)
+    if (!ok) setError('复制失败：当前环境不允许访问剪贴板，请改用「导出报告」保存为文件。')
+    window.setTimeout(() => setCopied(false), 2200)
+  }, [diagnosis])
 
   const run = useCallback(async (kind: Running, fn: () => Promise<unknown>) => {
     setRunning(kind)
@@ -132,7 +170,15 @@ export function DiagnoseTab() {
                 <Chip tone="muted">驱动 {diagnosis.summary?.drivers ?? 0}</Chip>
                 <Chip tone="muted">端口 {diagnosis.summary?.ports ?? 0}</Chip>
                 <Chip tone="muted">队列 {diagnosis.summary?.jobs ?? 0}</Chip>
-                <span className="ml-auto text-[11px] text-muted">{diagnosis.elapsed_ms} ms</span>
+                <button
+                  onClick={copyReport}
+                  className="ml-auto inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2 py-1 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent"
+                  title="把本次诊断结果复制成纯文本，可直接粘贴到聊天或工单"
+                >
+                  {copied ? <Check size={12} /> : <Copy size={12} />}
+                  {copied ? '已复制' : '复制报告'}
+                </button>
+                <span className="text-[11px] text-muted">{diagnosis.elapsed_ms} ms</span>
               </div>
             )
           })()}

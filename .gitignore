@@ -2,6 +2,7 @@
 backup/
 build/
 dist/
+dist_win7/
 staging/
 staging_spec/
 staging_work/
@@ -34,6 +35,22 @@ test.pdf
 # ---- 运行时产物 ----
 *.tmp
 *.bak
+smoke_*.txt
+
+# ---- 便携运行时数据（配置/日志/经验属于每台机器，不入库）----
+PortableData/
+PortableData.syncbak-*/
+portable.flag
+
+# ---- 发布包（体积大，走 release 产物，不入库）----
+增强包/
+打包输出/
+发布/
+release/
+*.zip
+
+# ---- 误建路径（某些命令把 %SystemDrive% 当字面量拼出来的目录）----
+%SystemDrive%/
 # ---- 前端（Vite + Vue3）----
 frontend/node_modules/
 frontend/dist/
