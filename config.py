@@ -22,7 +22,7 @@ DEFAULT_CONFIG = {
         "ollama_url": "http://localhost:11434",
         "ollama_model": "llama3.2",
     },
-    "ui": {"theme": "midnight", "auto_start_diagnosis": False},
+    "ui": {"theme": "light", "auto_start_diagnosis": False},
     "driver_catalog": {"enabled": False},
     "file_server": {"root": "", "port": 17801, "token": "", "allow_upload": False},
     "scan": {

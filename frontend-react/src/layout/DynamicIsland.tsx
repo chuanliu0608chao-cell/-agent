@@ -45,7 +45,7 @@ export function DynamicIsland() {
 
   function newChat() {
     requestNewChat()
-    navigate('/')
+    navigate('/chat')
     setOpen(false)
   }
 

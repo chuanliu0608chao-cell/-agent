@@ -185,3 +185,50 @@ def test_file_server_status_idle(bridge):
     assert result["running"] is False
     assert result["downloads"] == 0
     assert result["urls"] == []
+
+
+# ── 无边框窗口控制 ─────────────────────────────────────────
+
+def test_window_methods_safe_without_window(bridge):
+    """窗口未 attach 时，前端点按钮不能把事件链打崩。"""
+    for name in ("window_minimize", "window_toggle_maximize", "window_close"):
+        result = getattr(bridge, name)()
+        assert result["ok"] is False
+        assert result.get("error")
+
+
+def test_window_methods_attached(bridge):
+    """attach 之后最大化/还原/最小化/关闭都转发到窗口对象。"""
+    from core import desktop_window
+
+    class FakeWindow:
+        x, y, width, height = 100, 80, 1440, 900
+
+        def __init__(self):
+            self.calls = []
+
+        def move(self, x, y):
+            self.x, self.y = x, y
+
+        def resize(self, w, h):
+            self.width, self.height = w, h
+
+        def minimize(self):
+            self.calls.append("minimize")
+
+        def destroy(self):
+            self.calls.append("destroy")
+
+    win = FakeWindow()
+    bridge.attach_window(win)
+    original = desktop_window.work_area
+    desktop_window.work_area = lambda: (0, 0, 1920, 1040)
+    try:
+        assert bridge.window_toggle_maximize()["maximized"] is True
+        assert bridge.window_state()["maximized"] is True
+        assert bridge.window_toggle_maximize()["maximized"] is False
+        assert bridge.window_minimize()["ok"] is True
+        assert bridge.window_close()["ok"] is True
+    finally:
+        desktop_window.work_area = original
+    assert "minimize" in win.calls and "destroy" in win.calls

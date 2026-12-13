@@ -3,7 +3,10 @@
 
 便携模式判定（按优先级）：
 1. 环境变量 PRINTER_AGENT_HOME 指向一个可写目录（启动器会用它把 U 盘目录传给子进程）；
-2. 程序所在目录存在 portable.flag 文件（U 盘版就放这一个空文件）。
+2. 程序所在目录存在 portable.flag 文件（U 盘版就放这一个空文件）；
+3. 自动便携：程序不在系统盘（U 盘/移动盘/第二个盘）且同级可写——
+   U 盘用户往往只拷一个 exe 过来，不能再要求他记着带 flag，否则配置与
+   历史会留在上一台电脑的 LOCALAPPDATA 里，换机就"查不到"。
 
 便携目录不可写时（U 盘写保护、只读盘）自动退回本机目录，并在 describe() 里把
 fallback 标成 True，避免程序一启动就因为目录权限直接崩掉。
@@ -33,6 +36,31 @@ def app_root() -> Path:
 def _local_root() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(base) / "PrinterAgent"
+
+
+def _system_drive() -> str:
+    """Windows 所在盘符（形如 "C:"）。非 Windows 或读取失败时按 C: 处理。"""
+    windir = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or "C:\\Windows"
+    try:
+        return os.path.splitdrive(str(windir))[0].upper()
+    except Exception:
+        return "C:"
+
+
+def _auto_portable_dir(root: Path | None = None) -> Path | None:
+    """自动便携目录：程序不在系统盘且同级可写时返回 PortableData。
+
+    只认「盘符不同」，不猜目录层级：装在 C 盘（含桌面、Program Files）保持
+    本机模式，装在 U 盘 / 移动硬盘 / 第二个数据盘则自动便携。
+    """
+    base = root if root is not None else app_root()
+    try:
+        drive = os.path.splitdrive(str(base))[0].upper()
+    except Exception:
+        return None
+    if not drive or drive == _system_drive():
+        return None
+    return base / PORTABLE_DIR
 
 
 def _writable(path: Path) -> bool:
@@ -67,6 +95,11 @@ def resolve() -> Dict[str, Any]:
         return {"mode": "local", "root": str(_local_root()), "fallback": True,
                 "reason": "便携目录不可写（U 盘写保护？）"}
 
+    auto = _auto_portable_dir()
+    if auto is not None and _writable(auto):
+        return {"mode": "portable", "root": str(auto.resolve()),
+                "fallback": False, "reason": "自动便携（程序不在系统盘）"}
+
     return {"mode": "local", "root": str(_local_root()), "fallback": False, "reason": ""}
 
 
@@ -85,6 +118,23 @@ def runtime_root() -> Path:
 
 def is_portable() -> bool:
     return resolve()["mode"] == "portable"
+
+
+def portable_home(root: Path | None = None) -> str:
+    """启动器要注入给子进程的 PRINTER_AGENT_HOME（= 便携数据根）。
+
+    仅当应启用便携模式（exe 同级有 flag，或程序在非系统盘）且目录可写时
+    返回同级 PortableData；否则返回空串，由 core.paths 回落到本机目录。
+    传入 root 让启动器用自己的 _exe_dir 判定（解压后的 Web exe 在
+    LOCALAPPDATA，不能用它自己的路径去算）。
+    """
+    base = Path(root).resolve() if root is not None else app_root().resolve()
+    has_flag = (base / FLAG_NAME).is_file()
+    auto = _auto_portable_dir(base)
+    if not has_flag and auto is None:
+        return ""
+    target = base / PORTABLE_DIR
+    return str(target.resolve()) if _writable(target) else ""
 
 
 def describe() -> Dict[str, Any]:

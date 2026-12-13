@@ -19,11 +19,20 @@ import zipfile
 from pathlib import Path
 from typing import Optional
 
-from core.paths import ENV_HOME, FLAG_NAME, PORTABLE_DIR, runtime_root
+from core.paths import ENV_HOME, FLAG_NAME, PORTABLE_DIR, portable_home, runtime_root
 from version import APP_VERSION
 
 FILES = ("PrinterAgentWeb.exe", "PrinterAgentHelper.exe")
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+# WebView2 固定版运行时目录的识别：微软官方解压默认名 + 项目约定名。
+# 目录名前缀（大小写不敏感），必须含 msedgewebview2.exe 才算数。
+_ENV_WV2 = "PRINTER_AGENT_WEBVIEW2_RUNTIME"
+_WV2_DIR_PREFIXES = (
+    "microsoft.webview2.fixedversionruntime.",
+    "webview2runtime",
+)
+_WV2_EXE = "msedgewebview2.exe"
 
 
 def _exe_dir() -> Path:
@@ -40,17 +49,65 @@ def _meipass() -> Path:
     return Path(__file__).resolve().parent
 
 
+def discover_webview2_runtime(base: Path) -> Optional[Path]:
+    """在 base 目录下发现固定版 WebView2 运行时目录。
+
+    同时识别两种命名（大小写不敏感）：
+      - Microsoft.WebView2.FixedVersionRuntime.<版本>.<架构>（微软官方解压默认名）
+      - WebView2Runtime（项目约定名）
+    只有真正含 msedgewebview2.exe 的目录才算有效，避免同名空目录被误认。
+    多个候选时取版本号最高者。找不到返回 None。
+    """
+    try:
+        children = list(base.iterdir())
+    except OSError:
+        return None
+
+    candidates: List[Tuple[Tuple[int, ...], Path]] = []
+    for child in children:
+        if not child.is_dir():
+            continue
+        name = child.name.lower()
+        matched = False
+        version_key: Tuple[int, ...] = (-1,)
+        for prefix in _WV2_DIR_PREFIXES:
+            if name.startswith(prefix):
+                matched = True
+                # 从目录名里抽数字段作为版本键（如 159.0.4402.55.x64 -> (159,0,4402,55)）
+                suffix = child.name[len(prefix):]
+                numbers = re.findall(r"\d+", suffix)
+                if numbers:
+                    version_key = tuple(int(n) for n in numbers[:4])
+                break
+        if matched and (child / _WV2_EXE).is_file():
+            candidates.append((version_key, child))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
 def child_env() -> dict:
     """传给 Web / Helper 子进程的环境变量。
 
-    便携模式（启动器同级有 portable.flag）时注入 PRINTER_AGENT_HOME，
-    让所有数据目录跟随 U 盘；用户已显式指定该变量时不覆盖。
+    便携模式（启动器同级有 portable.flag，或程序在非系统盘自动便携）时注入
+    PRINTER_AGENT_HOME，让所有数据目录跟随 U 盘；用户已显式指定该变量时不覆盖。
+    同时把启动器同级的固定版 WebView2 运行时路径注入给子进程：真正的
+    Web exe 被解压到 %LOCALAPPDATA% 后看不到 U 盘运行时，若不经由此处
+    传递，webview2_check 会误判为"缺少运行时"而弹框退出（Win10 白屏/
+    拒绝启动的根因）。用户已显式指定时同样不覆盖。
     """
     env = os.environ.copy()
+    exe_dir = _exe_dir()
     if not env.get(ENV_HOME):
-        flag = _exe_dir() / FLAG_NAME
-        if flag.is_file():
-            env[ENV_HOME] = str(_exe_dir() / PORTABLE_DIR)
+        home = portable_home(exe_dir)
+        if home:
+            env[ENV_HOME] = home
+    if not env.get(_ENV_WV2):
+        runtime = discover_webview2_runtime(exe_dir)
+        if runtime is not None:
+            env[_ENV_WV2] = str(runtime)
     return env
 
 

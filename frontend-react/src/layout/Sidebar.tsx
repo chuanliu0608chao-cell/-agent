@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   ChevronRight,
@@ -28,6 +28,21 @@ export function Sidebar() {
   const sidebarOpen = useAppStore((s) => s.sidebarOpen)
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen)
   const [today] = useState(() => new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }))
+  const dragRef = useRef<HTMLDivElement>(null)
+
+  // 无边框窗口：侧栏顶部（logo 区）也可拖窗口；按钮区域必须阻断冒泡。
+  useEffect(() => {
+    const el = dragRef.current
+    if (!el) return
+    const stopOnInteractive = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('button, a, input, select, textarea, [data-nodrag]')) {
+        event.stopPropagation()
+      }
+    }
+    el.addEventListener('mousedown', stopOnInteractive)
+    return () => el.removeEventListener('mousedown', stopOnInteractive)
+  }, [])
 
   const core = useMemo(() => NAV.filter((item) => item.group === 'core' && item.to !== '/settings'), [])
   const settings = useMemo(() => NAV.find((item) => item.to === '/settings'), [])
@@ -37,7 +52,7 @@ export function Sidebar() {
   }, [location.pathname, setSidebarOpen])
 
   function newChat() {
-    if (location.pathname !== '/') navigate('/')
+    if (location.pathname !== '/chat') navigate('/chat')
     requestNewChat()
   }
 
@@ -46,18 +61,18 @@ export function Sidebar() {
       {sidebarOpen ? (
         <button
           aria-label="关闭导航"
-          className="fixed inset-0 z-30 bg-black/30 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-30 bg-black/30 backdrop-blur-sm"
           onClick={() => setSidebarOpen(false)}
         />
       ) : null}
 
       <aside
         className={cn(
-          'glass fixed inset-y-0 left-0 z-40 flex w-[236px] shrink-0 flex-col border-r border-line transition-transform lg:static lg:translate-x-0',
+          'glass fixed inset-y-0 left-0 z-40 flex w-[236px] shrink-0 flex-col border-r border-line transition-transform',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="flex items-center gap-3 px-4 pb-3 pt-4">
+        <div ref={dragRef} className="pywebview-drag-region flex items-center gap-3 px-4 pb-3 pt-4">
           <div className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-accent via-accent to-accent-2 text-white shadow-[0_12px_26px_-10px_rgb(var(--accent))]">
             <Printer size={20} />
           </div>
@@ -68,7 +83,7 @@ export function Sidebar() {
               桌面运维智能体
             </div>
           </div>
-          <IconButton className="lg:hidden" onClick={() => setSidebarOpen(false)}>
+          <IconButton onClick={() => setSidebarOpen(false)}>
             <ChevronRight size={16} />
           </IconButton>
         </div>
@@ -103,7 +118,7 @@ export function Sidebar() {
                   <div key={session.id} className="group flex items-center gap-1 rounded-lg px-2 hover:bg-line/40">
                     <button
                       className="min-w-0 flex-1 truncate py-2 text-left text-xs text-muted group-hover:text-ink"
-                      onClick={() => navigate('/', { state: { sessionId: session.id } })}
+                      onClick={() => navigate('/chat', { state: { sessionId: session.id } })}
                       title={session.title}
                     >
                       {session.title}

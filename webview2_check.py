@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -145,16 +146,91 @@ def _system_runtime_present() -> bool:
     return False
 
 
+# 微软固定版运行时目录的识别前缀（大小写不敏感）。
+# 官方解压默认名形如 Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64，
+# 项目约定名为 WebView2Runtime；二者都含 msedgewebview2.exe 才算有效。
+_WV2_DIR_PREFIXES = (
+    "microsoft.webview2.fixedversionruntime.",
+    "webview2runtime",
+)
+_WV2_EXE = "msedgewebview2.exe"
+_WIN7_MAX_RUNTIME_MAJOR = 109  # 微软：>109 的固定版运行时在 Win7/8.x 上无法启动
+
+
+def runtime_major(path: Path) -> Optional[int]:
+    """从运行时目录名里抽主版本号，如 ...Runtime.159.0.4402.55.x64 -> 159。
+
+    只认 Runtime 后面紧跟的数字（避免把 WebView2 里的 2 误当版本号）；
+    项目约定名 WebView2Runtime 无版本号，返回 None。
+    """
+    match = re.search(r"Runtime[._](\d+)", path.name, flags=re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def _legacy_windows() -> bool:
+    """是否为 Win7/8/8.1（WebView2 仅支持到 109）。非 Windows / 读取失败一律返回 False。"""
+    if os.name != "nt" or winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        ) as key:
+            major = int(winreg.QueryValueEx(key, "CurrentMajorVersionNumber")[0])
+        return major < 10
+    except Exception:
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            ) as key:
+                version = str(winreg.QueryValueEx(key, "CurrentVersion")[0])
+            return version.startswith("6.")
+        except Exception:
+            return False
+
+
+def _usable_runtime(path: Path) -> bool:
+    """运行时目录是否真实可用：含主程序，且在 Win7 上版本不高于 109。"""
+    if not (path / _WV2_EXE).is_file():
+        return False
+    if _legacy_windows():
+        major = runtime_major(path)
+        if major is not None and major > _WIN7_MAX_RUNTIME_MAJOR:
+            print(
+                "[webview2] 运行时 v{} 不兼容 Win7/8.x（最高支持 109），忽略：{}".format(
+                    major, path),
+                file=sys.stderr,
+            )
+            return False
+    return True
+
+
 def fixed_runtime_dir() -> Optional[Path]:
-    """本地固定版运行时目录：环境变量优先，其次程序同级 WebView2Runtime\\。"""
+    """本地固定版运行时目录：环境变量优先，其次扫描程序同级目录。
+
+    识别两类目录名（微软默认名 + WebView2Runtime），必须含 msedgewebview2.exe；
+    Win7/8.x 上会跳过版本高于 109 的运行时（否则启动必失败）。
+    """
     env = os.environ.get("PRINTER_AGENT_WEBVIEW2_RUNTIME", "").strip()
     if env:
         path = Path(env).expanduser()
-        if path.is_dir():
+        if path.is_dir() and _usable_runtime(path):
             return path.resolve()
-    candidate = _exe_dir() / "WebView2Runtime"
-    if candidate.is_dir() and (candidate / "msedgewebview2.exe").is_file():
-        return candidate
+    try:
+        children = list(_exe_dir().iterdir())
+    except OSError:
+        children = []
+    candidates: List[Path] = []
+    for child in children:
+        if not child.is_dir():
+            continue
+        if child.name.lower().startswith(_WV2_DIR_PREFIXES) and _usable_runtime(child):
+            candidates.append(child)
+    if candidates:
+        # 主版本号高者优先；无版本号（WebView2Runtime）排在最后。
+        candidates.sort(key=lambda p: runtime_major(p) or 0, reverse=True)
+        return candidates[0]
     return None
 
 
@@ -271,7 +347,20 @@ def ensure_runtime() -> int:
 
 
 def configure_runtime(webview_settings: Any) -> None:
-    """存在本地固定版运行时目录时，把路径写进 pywebview 的 WEBVIEW2_RUNTIME_PATH。"""
+    """配置 WebView2 运行时路径，优先使用系统已安装的 Evergreen 运行时。
+
+    背景：便携包旁边常放了一个固定版运行时（如 U 盘根目录的 159）。若系统
+    本身已有 WebView2（Win10/11 自带、或已装 Evergreen），强行让 pywebview
+    加载旁边那个固定版可能版本不兼容而初始化失败（E_ABORT）。因此：
+      - 系统有 WebView2：清空固定版路径，走系统 Evergreen（稳定、已验证）；
+      - 系统没有（典型 Win7/精简版 Win10）：才用本地固定版目录。
+    """
+    if _system_runtime_present():
+        try:
+            webview_settings["WEBVIEW2_RUNTIME_PATH"] = ""
+        except Exception:
+            pass
+        return
     local = fixed_runtime_dir()
     if local:
         try:

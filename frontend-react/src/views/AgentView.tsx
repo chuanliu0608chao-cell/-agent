@@ -8,6 +8,8 @@ import {
   ChevronRight,
   CircleAlert,
   Clock3,
+  Cloud,
+  HardDrive,
   Plus,
   Sparkles,
   Square,
@@ -76,6 +78,7 @@ export function AgentView() {
   const [typed, setTyped] = useState('')
   const [confirmError, setConfirmError] = useState('')
   const [historyMode, setHistoryMode] = useState(false)
+  const [env, setEnv] = useState<api.EnvCheckResult | null>(null)
   const ready = useBridgeReady()
 
   const seq = useRef(rows.reduce((max, row) => Math.max(max, row.id), 0))
@@ -99,6 +102,13 @@ export function AgentView() {
     })
   }, [])
 
+  const scrollTop = useCallback(() => {
+    requestAnimationFrame(() => {
+      const el = scrollRef.current
+      if (el) el.scrollTo({ top: 0, behavior: 'smooth' })
+    })
+  }, [])
+
   useEffect(() => {
     try {
       localStorage.setItem('pa_chat_rows', JSON.stringify(rows))
@@ -110,7 +120,11 @@ export function AgentView() {
   useEffect(() => {
     if (!ready) return
     api.agentStatus().then(setStatus).catch(() => setStatus({ ok: false }))
-  }, [ready])
+    // AI 是否真的能用（云端有无 Key / Ollama 是否跑着）：配置不对时先把问题说清楚。
+    api.envCheck(false)
+      .then((res) => setEnv(res.ok ? res : null))
+      .catch(() => setEnv(null))
+  }, [ready, location.pathname])
 
   // 归档 + 新对话
   const archive = useCallback(() => {
@@ -181,7 +195,7 @@ export function AgentView() {
       })),
     )
     setHistoryMode(true)
-    navigate('/', { replace: true, state: null })
+    navigate('/chat', { replace: true, state: null })
   }, [location.state, sessions, archive, navigate])
 
   const handleEvent = useCallback(
@@ -294,9 +308,16 @@ export function AgentView() {
     [handleEvent, finish, push, scrollBottom],
   )
 
-  const send = useCallback(async () => {
-    const text = input.trim()
+  const aiReady = env ? Boolean(env.ai?.ready) : true
+
+  const send = useCallback(async (textArg?: string) => {
+    const text = (textArg ?? input).trim()
     if (!text || busy) return
+    // AI 没有可用后端时不要在聊天里刷一条失败气泡，先引导去配置
+    if (!aiReady) {
+      scrollTop()
+      return
+    }
     if (historyMode) {
       try {
         await api.agentReset()
@@ -321,7 +342,16 @@ export function AgentView() {
       push({ kind: 'error', content: msg(err) })
       finish()
     }
-  }, [input, busy, historyMode, push, scrollBottom, pollLoop, finish])
+  }, [input, busy, aiReady, historyMode, push, scrollBottom, scrollTop, pollLoop, finish])
+
+  // 从「概览」页带过来的问题：直接开跑，不让用户再点一次发送。
+  useEffect(() => {
+    const state = location.state as { prompt?: string } | null
+    if (!state?.prompt || !ready) return
+    const text = state.prompt
+    navigate('/chat', { replace: true, state: null })
+    void send(text)
+  }, [location.state, ready, navigate, send])
 
   const answerConfirm = useCallback(
     async (approved: boolean) => {
@@ -364,6 +394,47 @@ export function AgentView() {
     <div className="flex h-full flex-col">
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-5 py-8">
+          {env && env.ai && !env.ai.ready ? (
+            <div className="mb-5 rounded-2xl border border-warn/30 bg-warn/[0.07] p-4">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-warn/15 text-warn">
+                  <CircleAlert size={15} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-ink">还差一步：选一个 AI 后端</div>
+                  <div className="mt-1 text-[11.5px] leading-relaxed text-muted">
+                    当前{env.ai.message}。换电脑后配置不会自动带过来，二选一填一次就行，之后随 U 盘走。
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <button
+                  onClick={() => navigate('/settings', { state: { section: 'cloud' } })}
+                  className="group flex items-start gap-2.5 rounded-xl border border-line bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-soft"
+                >
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
+                    <Cloud size={15} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[12.5px] font-medium text-ink">用云端 API Key</span>
+                    <span className="mt-0.5 block text-[11px] text-muted">填一次密钥，联网即用，不占本机算力</span>
+                  </span>
+                </button>
+                <button
+                  onClick={() => navigate('/settings', { state: { section: 'ollama' } })}
+                  className="group flex items-start gap-2.5 rounded-xl border border-line bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-soft"
+                >
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sky-500/10 text-sky-500">
+                    <HardDrive size={15} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[12.5px] font-medium text-ink">用本机 Ollama</span>
+                    <span className="mt-0.5 block text-[11px] text-muted">完全离线，需要本机装好并拉起模型</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : null}
           {empty ? (
             <div className="fade-in">
               <div className="flex items-center gap-3">
@@ -492,7 +563,7 @@ export function AgentView() {
                   size="sm"
                   className="h-8 w-8 rounded-full p-0"
                   disabled={busy || !input.trim()}
-                  onClick={send}
+                  onClick={() => void send()}
                   aria-label="发送"
                 >
                   {busy ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <ArrowUp size={16} />}

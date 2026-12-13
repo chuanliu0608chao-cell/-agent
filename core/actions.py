@@ -74,6 +74,60 @@ SAFE_ACTIONS: List[Dict[str, Any]] = [
 
     {
 
+        "id": "repair_print_files",
+
+        "name": "修复打印文件（清暂存 + 校验核心文件）",
+
+        "risk": "low",
+
+        "description": (
+
+            "停止 Spooler → 清空 C:\\Windows\\System32\\spool\\PRINTERS 下的卡死暂存与残留作业文件"
+
+            "（0x00000075 文件已存于、0x00000709/0x0000011b 驱动残留、频繁报错后的脏 tmp）→ 重启 Spooler，"
+
+            "并回读 spoolsv.exe / winspool.drv / printui.dll 等打印核心文件是否存在，缺失时明确报出需修系统文件。"
+
+        ),
+
+        "command": (
+
+            "$sp = Join-Path $env:SystemRoot 'System32\\spool\\PRINTERS'; "
+
+            "Stop-Service Spooler -Force -ErrorAction SilentlyContinue; "
+
+            "if (Test-Path $sp) { Get-ChildItem $sp -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }; "
+
+            "Start-Service Spooler -ErrorAction SilentlyContinue; "
+
+            "$core = @('System32\\spoolsv.exe','System32\\winspool.drv','System32\\printui.dll'); "
+
+            "$miss = @($core | Where-Object { -not (Test-Path (Join-Path $env:SystemRoot $_)) }); "
+
+            "$left = @(Get-ChildItem $sp -File -Recurse -ErrorAction SilentlyContinue).Count; "
+
+            "'{0}|{1}|{2}' -f (Get-Service Spooler -ErrorAction SilentlyContinue).Status, $left, ($miss -join ',')"
+
+        ),
+
+        "verify": (
+
+            "@(Get-ChildItem (Join-Path $env:SystemRoot 'System32\\spool\\PRINTERS') -File -Recurse -ErrorAction SilentlyContinue).Count"
+
+        ),
+
+        "verify_expected": "0",
+
+        "reversible": False,
+
+        "requires_elevation": True,
+
+        "note": "只删除暂存/残留作业文件，不动驱动与系统文件；回读结果为 Status|暂存文件数|缺失核心文件",
+
+    },
+
+    {
+
         "id": "enable_discovery",
 
         "name": "启动网络发现服务",

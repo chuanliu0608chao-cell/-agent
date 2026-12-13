@@ -5,7 +5,6 @@ import { Sidebar } from './layout/Sidebar'
 import { TopBar } from './layout/TopBar'
 import { ContextPanel } from './layout/ContextPanel'
 import { CommandPalette } from './layout/CommandPalette'
-import { DynamicIsland } from './layout/DynamicIsland'
 import { KeepAliveRoutes } from './layout/KeepAliveRoutes'
 import { Backdrop } from './layout/Backdrop'
 import * as api from './lib/api'
@@ -65,7 +64,6 @@ function Shell() {
         </div>
       </div>
       <CommandPalette />
-      <DynamicIsland />
     </div>
   )
 }
@@ -87,7 +85,7 @@ function Shortcuts() {
       if (key === 'n') {
         event.preventDefault()
         requestNewChat()
-        navigate('/')
+        navigate('/chat')
       }
     }
     window.addEventListener('keydown', onKey)

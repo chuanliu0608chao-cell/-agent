@@ -828,6 +828,49 @@ export function knowledgeSearch(query: string) {
   }>('knowledge_search', query)
 }
 
+export interface ScreenshotMatch {
+  code: string
+  scene: string
+  root_cause: string
+  checks: string[]
+  action: string
+  risk: string
+  action_id: string
+  action_executable: boolean
+  query: string
+}
+
+export function screenshotPick() {
+  return call<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>('screenshot_pick')
+}
+
+export function screenshotDiagnose(imagePath: string) {
+  return call<{
+    ok: boolean
+    text: string
+    codes: string[]
+    queries?: string[]
+    matches: ScreenshotMatch[]
+    ocr_elapsed?: unknown
+    image?: string
+    error?: string
+  }>('screenshot_diagnose', imagePath)
+}
+
+export function screenshotPickAndDiagnose() {
+  return call<{
+    ok: boolean
+    text: string
+    codes: string[]
+    queries?: string[]
+    matches: ScreenshotMatch[]
+    ocr_elapsed?: unknown
+    image?: string
+    canceled?: boolean
+    error?: string
+  }>('screenshot_pick_and_diagnose')
+}
+
 export interface ShareKnowledgeItem {
   code: string
   scene: string
@@ -2626,4 +2669,153 @@ export function setUpdateConfig(manifestUrl: string, allowInsecure = false) {
   return call<{ ok: boolean; manifest_url?: string; allow_insecure?: boolean; error?: string }>(
     'set_update_config', manifestUrl, allowInsecure,
   )
+}
+
+// ------------------------------------------------------------------ 无边框窗口
+// pywebview frameless：系统标题栏已去掉，窗口按钮统一走后端（工作区最大化）。
+export function windowMinimize() {
+  return call<{ ok: boolean; error?: string }>('window_minimize')
+}
+
+export function windowToggleMaximize() {
+  return call<{ ok: boolean; maximized?: boolean; error?: string }>('window_toggle_maximize')
+}
+
+export function windowState() {
+  return call<{ ok: boolean; maximized?: boolean }>('window_state')
+}
+
+export function windowClose() {
+  return call<{ ok: boolean; error?: string }>('window_close')
+}
+
+// ------------------------------------------------------------------ 环境体检
+export interface EnvCheckItem {
+  key: string
+  label: string
+  status: 'ok' | 'warn' | 'bad'
+  detail: string
+  fix_hint?: string
+  route?: string
+}
+
+export interface EnvCheckResult {
+  ok: boolean
+  app?: { name: string; version: string; build: string; frozen: boolean }
+  machine?: { hostname: string; user: string; os_release: string; arch: string; admin: boolean }
+  data?: {
+    mode: 'portable' | 'local'
+    root: string
+    reason?: string
+    fallback?: boolean
+    writable?: boolean
+    config_path?: string
+    config_exists?: boolean
+    portable_home?: string
+    hosts?: {
+      tracked: boolean
+      new_host: boolean
+      fresh_volume: boolean
+      known_hosts: number
+      current?: string
+    }
+  }
+  webview2?: { available: boolean; detail: string; dir?: string }
+  ai?: {
+    mode: string
+    model: string
+    ready: boolean
+    message: string
+    hint?: string
+    has_key?: boolean
+  }
+  print?: { spooler: string; printers: number; jobs: number; ok: boolean }
+  checks?: EnvCheckItem[]
+  ready?: boolean
+  blocking?: string[]
+  error?: string
+}
+
+export function envCheck(force = false) {
+  return call<EnvCheckResult>('env_check', force)
+}
+
+// ---------------------------------------------------------------- 工具目录
+export type ToolAvailability = 'native' | 'external' | 'blocked'
+
+export interface ToolItem {
+  id: string
+  name: string
+  cat: string
+  desc: string
+  native_action: string
+  availability: ToolAvailability
+  hint: string
+}
+
+export interface ToolCategory {
+  id: string
+  name: string
+  desc: string
+  icon: string
+  accent: string
+  count: number
+  native: number
+}
+
+export interface ToolDirectoryResult {
+  ok: boolean
+  source?: string
+  platform?: 'win7' | 'modern'
+  has_plugin?: boolean
+  plugin_state?: 'ready' | 'installer' | 'missing'
+  plugin_path?: string
+  data_root?: string
+  categories?: ToolCategory[]
+  tools?: ToolItem[]
+  counts?: { total: number; native: number; external: number; blocked: number }
+  error?: string
+}
+
+export function toolDirectory() {
+  return call<ToolDirectoryResult>('tool_directory')
+}
+
+export function toolLaunchPlugin() {
+  return call<{ ok: boolean; path?: string; installer?: string; message?: string; error?: string }>(
+    'tool_launch_plugin',
+  )
+}
+
+export function docToolsList() {
+  return call<{ ok: boolean; items?: { action: string; label: string }[]; error?: string }>('doc_tools_list')
+}
+
+export function docPick(kind: 'pdf' | 'image' | 'office' | 'any' = 'any', multiple = false) {
+  return call<{ ok: boolean; paths?: string[]; error?: string }>('doc_pick', kind, multiple)
+}
+
+export function docPickDir() {
+  return call<{ ok: boolean; paths?: string[]; error?: string }>('doc_pick_dir')
+}
+
+export interface DocRunResult {
+  ok: boolean
+  message?: string
+  outputs?: string[]
+  error?: string
+  before?: number
+  after?: number
+}
+
+export function docToolRun(action: string, params: Record<string, unknown> = {}) {
+  return call<DocRunResult>('doc_tool_run', action, params)
+}
+
+export function docOpenOutput(path: string) {
+  return call<{ ok: boolean; error?: string }>('doc_open_output', path)
+}
+
+export function openDataFolder() {
+  return call<{ ok: boolean; path?: string; error?: string }>('open_data_folder')
 }

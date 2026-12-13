@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { AgentView } from '../views/AgentView'
+import { OverviewView } from '../views/OverviewView'
 import { WorkspaceView } from '../views/WorkspaceView'
 import { SystemView } from '../views/SystemView'
 import { SoftwareView } from '../views/SoftwareView'
+import { DirectoryView } from '../views/DirectoryView'
 import { ToolboxView } from '../views/ToolboxView'
 import { CapabilitiesView } from '../views/CapabilitiesView'
 import { SettingsView } from '../views/SettingsView'
@@ -13,10 +15,12 @@ import { SettingsView } from '../views/SettingsView'
  * 这样输入框、滚动位置、页面内 state 都会保留，切回不重建。
  */
 const VIEWS: Record<string, () => ReactNode> = {
-  '/': () => <AgentView />,
+  '/': () => <OverviewView />,
+  '/chat': () => <AgentView />,
   '/workspace': () => <WorkspaceView />,
   '/system': () => <SystemView />,
   '/software': () => <SoftwareView />,
+  '/directory': () => <DirectoryView />,
   '/toolbox': () => <ToolboxView />,
   '/capabilities': () => <CapabilitiesView />,
   '/settings': () => <SettingsView />,

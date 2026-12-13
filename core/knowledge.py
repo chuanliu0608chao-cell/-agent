@@ -279,6 +279,120 @@ ERROR_CODE_KB: List[Dict[str, Any]] = [
         "risk": "low",
         "action_id": "restart_spooler",
     },
+    {
+        "code": "0x000006ba",
+        "aliases": ["0x6ba", "6ba", "RPC服务器不可用", "RPC 服务器不可用", "共享打印机 6ba"],
+        "scene": "A-共享打印",
+        "root_cause": (
+            "ERROR_RPC_S_SERVER_UNAVAILABLE(1722)：主机端 Print Spooler 未运行或崩溃、RPC 端口 135 "
+            "被防火墙/安全软件拦截，客户机连不上打印队列；常与 0x6d9、0x11b 同源"
+        ),
+        "checks": ["本机 Get-Service Spooler 状态",
+                   "主机端 135/tcp 与 445/tcp 可达性",
+                   "RPCSS / DcomLaunch 是否运行",
+                   "主机 PrintService 事件日志"],
+        "action": ("先在本机重启 Spooler（低，restart_spooler）→ 主机端确认 Spooler 运行、放行 135/445 "
+                   "→ 仍失败按 Spooler 无法启动 / 0x11b 路径处理主机服务与策略"),
+        "risk": "low",
+        "action_id": "restart_spooler",
+    },
+    {
+        "code": "0x000003e3",
+        "aliases": ["0x3e3", "3e3", "操作中止", "连接共享打印机 3e3"],
+        "root_cause": (
+            "ERROR_OPERATION_ABORTED(995)：添加共享打印机过程中驱动下发/连接被中止；"
+            "多见于 Point-and-Print 提权被拦、服务端驱动与客户机架构不匹配、Spooler 中途重启或作业残留阻塞"
+        ),
+        "scene": "A-共享打印",
+        "checks": ["PrintService 事件日志（中止时间点与模块）",
+                   "PointAndPrint 四个策略值",
+                   "服务端驱动架构与客户机是否一致",
+                   "spool\\PRINTERS 是否有残留作业"],
+        "action": ("先清打印暂存文件并重启 Spooler（低，repair_print_files）→ 两端型号/架构对齐后重新添加 "
+                   "→ 确认被策略拦截再评估放宽 Point-and-Print（高，需二次确认 + 注册表备份）"),
+        "risk": "low",
+        "action_id": "repair_print_files",
+    },
+    {
+        "code": "0x00000bcb",
+        "aliases": ["0xbcb", "bcb", "找不到打印机驱动程序", "打印机驱动程序未知", "共享报bcb"],
+        "scene": "A-共享打印",
+        "root_cause": (
+            "ERROR_UNKNOWN_PRINTER_DRIVER(3019)：客户机没有该型号打印驱动，且 Windows 拒绝自动下发 "
+            "Point-and-Print 驱动（CVE-2021-34527 后的提权限制），或服务端驱动架构与客户机不符"
+        ),
+        "checks": ["主机共享名对应的驱动型号与版本",
+                   "客户机是否已安装同型号驱动（含 DriverStore）",
+                   "主机驱动架构（x64 客户机需 x64 驱动）",
+                   "PointAndPrint 四个策略值"],
+        "action": (
+            "首选：在客户机先本地安装与服务端同型号驱动，再连接共享（无需改策略）；"
+            "辅助：清暂存并重启 Spooler（低，repair_print_files）；"
+            "仍被拦截才评估放宽 Point-and-Print（高，fix_point_and_print_policy，需二次确认 + 备份）"
+        ),
+        "risk": "low",
+        "action_id": "repair_print_files",
+    },
+    {
+        "code": "0x00000075",
+        "aliases": ["0x75", "075", "文件已存在", "添加打印机 075", "打印文件冲突"],
+        "scene": "B-本地安装",
+        "root_cause": (
+            "ERROR_FILE_EXISTS(117)：安装打印驱动或复制驱动文件时目标文件已存在；"
+            "常见于旧驱动残留、同版本驱动重复安装、spool 目录残留文件与新作业同名冲突"
+        ),
+        "checks": ["已装同型号驱动版本（打印管理 / DriverStore）",
+                   "spool\\PRINTERS 与 drivers 目录残留",
+                   "PrintService 事件日志中报失败的文件名"],
+        "action": ("先清打印暂存文件并重启 Spooler（低，repair_print_files）→ 卸载同型号旧驱动后重装 "
+                   "→ 仍失败按驱动残留深度清理（打印服务器属性里删驱动包）"),
+        "risk": "low",
+        "action_id": "repair_print_files",
+    },
+    {
+        "code": "0x00000057",
+        "aliases": ["0x57", "57", "添加打印机参数错误", "无法连接到打印机 0x57"],
+        "scene": "B-本地安装",
+        "root_cause": (
+            "ERROR_INVALID_PARAMETER：添加/连接打印机时传入参数非法。"
+            "最常见是 Print Spooler 未运行或异常（常与 0x6d9 同时出现）、驱动架构不匹配"
+            "（32/64 位）、端口参数损坏或驱动残留，少部分为系统文件损坏导致打印子系统异常"
+        ),
+        "checks": ["Get-Service Spooler 状态（先排除 0x6d9）",
+                   "驱动架构与系统位数是否一致",
+                   "DriverStore / 已装驱动残留",
+                   "端口类型与参数",
+                   "PrintService 事件日志"],
+        "action": (
+            "先重启 Print Spooler（低，restart_spooler）→ 仍失败则清驱动残留、按系统位数重装"
+            "匹配型号驱动 → 检查/重建标准 TCP/IP 端口 → 最后用 DISM+SFC 修系统文件。"
+            "系统文件修复为高风险手工步骤，不在白名单自动执行"
+        ),
+        "risk": "low",
+        "action_id": "restart_spooler",
+    },
+    {
+        "code": "系统文件损坏",
+        "aliases": ["sfc无法修复", "sfc 无法修复", "资源保护找到损坏文件",
+                    "CBS.log", "组件存储损坏", "DISM失败", "系统文件损坏"],
+        "scene": "D-系统组件",
+        "root_cause": (
+            "sfc /scannow 报『找到损坏文件但部分无法修复』，多为组件存储(WinSxS/CBS)损坏；"
+            "系统文件损坏会连带引发打印子系统异常（Spooler 启动失败、0x6d9、0x57）"
+        ),
+        "checks": [r"C:\Windows\Logs\CBS\CBS.log 具体报错",
+                   "DISM /Online /Cleanup-Image /AnalyzeComponentStore",
+                   "系统版本与已装更新"],
+        "action": (
+            "高风险手工修复，不在白名单自动执行：①管理员执行 "
+            "DISM /Online /Cleanup-Image /RestoreHealth（在线源不可用则用本地镜像 "
+            "/Source:wim:...:1 /LimitAccess）；②再执行 sfc /scannow；"
+            "③在线均失败时进 WinRE 离线修复 sfc /scannow /offbootdir=C:\\ /offwindir=C:\\Windows。"
+            "修完重启并重新验证打印服务"
+        ),
+        "risk": "high",
+        "action_id": "",
+    },
 ]
 
 

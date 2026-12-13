@@ -41,9 +41,9 @@ def _static_ids():
 # ---------------------------------------------------------------- 查询层
 
 def test_query_static_actions_unchanged():
-    """验收：静态 20 个动作查询正常（原行为不破坏）。"""
+    """验收：静态 21 个动作查询正常（新增 repair_print_files）：原行为不破坏。"""
     ids = _static_ids()
-    assert len(ids) == 20
+    assert len(ids) == 21
     for aid in ids:
         a = get_action_by_id(aid)
         assert a is not None and a["id"] == aid
@@ -69,7 +69,7 @@ def test_registry_has_no_duplicate_ids():
     """验收：三类动作 ID 无冲突（validate_registry 通过）。"""
     result = validate_registry()
     assert result["ok"] is True
-    assert result["total"] == 68
+    assert result["total"] == 69
     assert result["conflicts"] == {}
 
 
@@ -82,7 +82,7 @@ def test_list_all_actions_covers_three_sources():
     for a in all_actions:
         assert a.get("action_source") in ("static", "toolbox", "rea"), a["id"]
         by_source.setdefault(a["action_source"], []).append(a["id"])
-    assert len(by_source["static"]) == 20
+    assert len(by_source["static"]) == 21
     assert len(by_source["toolbox"]) == 42
     assert len(by_source["rea"]) == 6
 

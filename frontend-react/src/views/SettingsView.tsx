@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Bot, Check, Eye, EyeOff, Info, ShieldCheck, Sun, Moon, RefreshCw } from 'lucide-react'
 import * as api from '../lib/api'
 import { cn, msg } from '../lib/utils'
@@ -13,6 +14,7 @@ const ROLES = [
 ]
 
 export function SettingsView() {
+  const location = useLocation()
   const theme = useAppStore((s) => s.theme)
   const setTheme = useAppStore((s) => s.setTheme)
   const [ai, setAi] = useState<api.AiConfig>({
@@ -35,6 +37,15 @@ export function SettingsView() {
   const [updateUrl, setUpdateUrl] = useState('')
   const [updateInfo, setUpdateInfo] = useState<api.UpdateCheckResult | null>(null)
   const [updating, setUpdating] = useState(false)
+
+  // 从概览/对话页的「去配置」跳进来时，直接滚到 AI 配置区
+  useEffect(() => {
+    const section = (location.state as { section?: string } | null)?.section
+    if (!section) return
+    const target = document.getElementById('ai-config')
+    if (!target) return
+    requestAnimationFrame(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }, [location.state])
 
   useEffect(() => {
     async function boot() {
@@ -138,7 +149,7 @@ export function SettingsView() {
         {error ? <ErrorNote>{error}</ErrorNote> : null}
         {toast ? <div className="rounded-lg bg-accent-soft px-3 py-2 text-xs text-accent">{toast}</div> : null}
 
-        <Card className="p-5">
+        <Card className="p-5" id="ai-config">
           <SectionHead
             title="AI 引擎"
             desc="本地 Ollama 与云端 API 共用同一套提示词和工具；API Key 只保存在本机。"

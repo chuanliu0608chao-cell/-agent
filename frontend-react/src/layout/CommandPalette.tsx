@@ -23,7 +23,7 @@ export function CommandPalette() {
   const items = useMemo(() => {
     const q = query.trim().toLowerCase()
     const base = [
-      { key: 'new', label: '新对话', desc: '开始一次新的排障对话', icon: MessageSquarePlus, to: '/' },
+      { key: 'new', label: '新对话', desc: '开始一次新的排障对话', icon: MessageSquarePlus, to: '/chat' },
       ...NAV.map((item) => ({ key: item.to, label: item.label, desc: item.desc, icon: item.icon, to: item.to })),
     ]
     if (!q) return base

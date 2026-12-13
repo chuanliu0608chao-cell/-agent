@@ -1,19 +1,19 @@
 :root {
-  --bg: 247 246 252;
+  /* Antigravity 风格：干净白底 + 绿色主色 */
+  --bg: 246 248 250;
   --panel: 255 255 255;
   --card: 255 255 255;
-  --line: 231 229 242;
-  --text: 24 24 32;
-  --muted: 108 106 128;
-  /* 多巴胺主色：紫 → 粉 → 青 */
-  --accent: 124 92 255;
-  --accent-strong: 99 66 235;
-  --accent-soft: 242 238 255;
-  --accent-2: 255 92 147;
-  --accent-3: 34 211 238;
-  --ok: 22 163 74;
+  --line: 233 236 241;
+  --text: 22 26 32;
+  --muted: 108 117 130;
+  --accent: 16 185 129;
+  --accent-strong: 5 150 105;
+  --accent-soft: 236 253 245;
+  --accent-2: 20 184 166;
+  --accent-3: 56 189 248;
+  --ok: 16 185 129;
   --warn: 217 119 6;
-  --bad: 220 38 38;
+  --bad: 225 55 65;
   color-scheme: light;
 }
 
@@ -66,6 +66,18 @@ body {
 }
 
 /* 苹果式毛玻璃容器 */
+/* 卡片：白底 + 极轻描边，贴近 Antigravity 的干净观感 */
+.card-flat {
+  background: rgb(var(--card));
+  border: 1px solid rgb(var(--line));
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.03), 0 8px 24px -18px rgb(16 24 40 / 0.18);
+}
+
+.card-flat:hover {
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 14px 30px -20px rgb(16 24 40 / 0.24);
+}
+
 .glass {
   background: rgb(var(--panel) / 0.72);
   -webkit-backdrop-filter: blur(20px) saturate(150%);

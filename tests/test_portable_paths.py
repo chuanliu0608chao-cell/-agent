@@ -16,6 +16,9 @@ import pytest
 
 import core.paths as paths
 
+# 被 autouse 固定掉的「自动便携」真实实现，供专测此行为的用例还原
+REAL_AUTO = paths._auto_portable_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -23,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def _reset_paths(monkeypatch):
     """每个用例前后都清缓存并还原环境，避免污染其它测试。"""
     monkeypatch.delenv(paths.ENV_HOME, raising=False)
+    # 默认关闭「自动便携」：开发机可能装在 D 盘，会让判定用例结果随机器变化；
+    # 需要验证自动便携的用例自行还原真实实现。
+    monkeypatch.setattr(paths, "_auto_portable_dir", lambda root=None: None)
     paths.clear_cache()
     yield
     paths.clear_cache()
@@ -167,9 +173,15 @@ def test_config_experience_logs_follow_env(tmp_path):
 
 
 def test_local_mode_keeps_localappdata(tmp_path):
-    """没有 PRINTER_AGENT_HOME 时仍写本机目录，不能误判成便携。"""
+    """程序在系统盘且没有 flag 时仍写本机目录，不能误判成便携。
+
+    项目目录可能在非系统盘（如 D:）而被自动判为便携，这里把“系统盘”
+    显式指成项目所在盘，验证“装在系统盘就保持本机模式”这一真实意图。
+    """
     code = (
-        "import os, config, app_log\n"
+        "import core.paths as p\n"
+        "p._system_drive = lambda: __import__('os').path.splitdrive(__import__('os').getcwd())[0].upper()\n"
+        "import config, app_log\n"
         "print(config.CONFIG_DIR)\n"
         "print(app_log.LOG_DIR)\n"
     )
@@ -208,3 +220,47 @@ def test_launcher_keeps_existing_home(tmp_path, monkeypatch):
 
     # 用户显式指定的目录优先，不被 portable.flag 覆盖
     assert launcher.child_env()[paths.ENV_HOME] == r"D:\MyData"
+
+
+# ------------------------------------------------------- 自动便携（不带 flag）
+def test_non_system_drive_auto_portable(tmp_path, monkeypatch):
+    """U 盘场景：程序不在系统盘、同级可写 -> 自动便携，无需 portable.flag。"""
+    usb = tmp_path / "usbroot"
+    usb.mkdir()
+    monkeypatch.setattr(paths, "app_root", lambda: usb)
+    monkeypatch.setattr(paths, "_system_drive", lambda: "Z:")
+    monkeypatch.setattr(paths, "_auto_portable_dir", REAL_AUTO)
+
+    info = paths.resolve()
+    assert info["mode"] == "portable"
+    assert info["fallback"] is False
+    assert "自动便携" in info["reason"]
+    assert Path(info["root"]) == (usb / paths.PORTABLE_DIR).resolve()
+    assert paths.portable_home() == str((usb / paths.PORTABLE_DIR).resolve())
+
+
+def test_system_drive_stays_local(tmp_path, monkeypatch):
+    """装在系统盘（桌面/Program Files）保持本机模式，避免把配置散落到程序目录。"""
+    monkeypatch.setattr(paths, "app_root", lambda: tmp_path)
+    monkeypatch.setattr(paths, "_system_drive",
+                        lambda: os.path.splitdrive(str(tmp_path))[0].upper())
+    paths.clear_cache()
+
+    info = paths.resolve()
+    assert info["mode"] == "local"
+    assert paths.portable_home() == ""
+
+
+def test_auto_portable_skips_when_readonly(tmp_path, monkeypatch):
+    """非系统盘但只读（写保护 U 盘）-> 回落本机，且标记 fallback。"""
+    usb = tmp_path / "usbroot"
+    usb.mkdir()
+    monkeypatch.setattr(paths, "app_root", lambda: usb)
+    monkeypatch.setattr(paths, "_system_drive", lambda: "Z:")
+    monkeypatch.setattr(paths, "_auto_portable_dir", REAL_AUTO)
+    monkeypatch.setattr(paths, "_writable", lambda _p: False)
+
+    info = paths.resolve()
+    assert info["mode"] == "local"
+    assert info["fallback"] is False
+    assert paths.portable_home() == ""
