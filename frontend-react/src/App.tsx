@@ -13,15 +13,19 @@ import { useAppStore } from './store/app'
 function UpdateBanner() {
   const navigate = useNavigate()
   const [latest, setLatest] = useState('')
+  const [pageUrl, setPageUrl] = useState('')
   const [dismissed, setDismissed] = useState(false)
 
   useEffect(() => {
-    // 启动后静默检查一次；未配置更新源/网络失败时静默忽略，不打扰用户
+    // 启动后静默检查一次。没填更新源时对照公开版本；网络失败不打扰。
     let alive = true
     const timer = setTimeout(() => {
       api.checkUpdate()
         .then((res) => {
-          if (alive && res.ok && res.update_available && res.latest) setLatest(res.latest)
+          if (alive && res.ok && res.update_available && res.latest) {
+            setLatest(res.latest)
+            setPageUrl(res.page_url || '')
+          }
         })
         .catch(() => {})
     }, 2500)
@@ -36,8 +40,14 @@ function UpdateBanner() {
     <div className="flex items-center gap-2 border-b border-amber-300/40 bg-amber-50 px-4 py-1.5 text-[12px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
       <Download size={13} />
       <span>发现新版本 {latest}</span>
-      <button className="font-medium underline underline-offset-2" onClick={() => navigate('/settings')}>
-        去更新
+      <button
+        className="font-medium underline underline-offset-2"
+        onClick={() => {
+          if (pageUrl) api.openWebPage(pageUrl)
+          else navigate('/settings')
+        }}
+      >
+        {pageUrl ? '查看新版本' : '去更新'}
       </button>
       <button className="ml-auto rounded p-0.5 hover:bg-black/5" aria-label="关闭" onClick={() => setDismissed(true)}>
         <X size={13} />

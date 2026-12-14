@@ -47,10 +47,10 @@ interface Row {
 }
 
 const SUGGESTIONS = [
-  { icon: 'printer', title: '打印不了，队列一直卡住', prompt: '打印机打印不了，队列一直卡住不动。先只读排查，再给处理步骤。' },
-  { icon: 'alert', title: '0x11b 共享打印报错', prompt: '打印机报 0x11b 错误，打印不了。先只读排查根因，再给修复步骤。' },
-  { icon: 'pulse', title: '电脑蓝屏，帮我看看', prompt: '电脑最近蓝屏过，帮我读取 dump 和系统日志，分析可能的原因。' },
-  { icon: 'gauge', title: '电脑很卡，做一次体检', prompt: '电脑很卡，帮我做一次系统体检，给出低风险优化建议。' },
+  { icon: 'printer', title: '新电脑，装一批必装软件', prompt: '这台新电脑需要安装常用软件。先看本机软件库，没有的再用官网链接。' },
+  { icon: 'gauge', title: '把桌面和下载改到 D 盘', prompt: '把桌面、文档、下载的默认位置改到 D 盘，给 C 盘省空间。先看现在在哪，再动手，不要删原来的文件。' },
+  { icon: 'alert', title: '共享打印机报错', prompt: '办公室共享打印机连不上，报错。先查共享服务和错误码，再按白名单修复。' },
+  { icon: 'pulse', title: '连接办公室的惠普 1020', prompt: '我需要连接我们办公室的惠普 1020 打印机。先扫描本机和软件库里的驱动，再安装或映射共享。' },
 ]
 
 const RISK_LABEL: Record<string, string> = { low: '低风险', medium: '中风险', high: '高风险' }
@@ -73,7 +73,6 @@ export function AgentView() {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [thinking, setThinking] = useState('')
-  const [status, setStatus] = useState<api.AgentStatusResult | null>(null)
   const [pending, setPending] = useState<api.AgentEvent | null>(null)
   const [typed, setTyped] = useState('')
   const [confirmError, setConfirmError] = useState('')
@@ -119,7 +118,6 @@ export function AgentView() {
 
   useEffect(() => {
     if (!ready) return
-    api.agentStatus().then(setStatus).catch(() => setStatus({ ok: false }))
     // AI 是否真的能用（云端有无 Key / Ollama 是否跑着）：配置不对时先把问题说清楚。
     api.envCheck(false)
       .then((res) => setEnv(res.ok ? res : null))
@@ -295,7 +293,6 @@ export function AgentView() {
         if (res.done) {
           setPending(null)
           finish()
-          api.agentStatus().then(setStatus).catch(() => undefined)
           return
         }
       } catch (err) {
@@ -429,7 +426,7 @@ export function AgentView() {
                   </span>
                   <span className="min-w-0">
                     <span className="block text-[12.5px] font-medium text-ink">用本机 Ollama</span>
-                    <span className="mt-0.5 block text-[11px] text-muted">完全离线，需要本机装好并拉起模型</span>
+                    <span className="mt-0.5 block text-[11px] text-muted">本机运行，需要已经安装并启动 Ollama</span>
                   </span>
                 </button>
               </div>
@@ -443,9 +440,7 @@ export function AgentView() {
                 </div>
                 <div>
                   <div className="text-xs font-medium text-muted">桌面运维智能体</div>
-                  <div className="text-sm font-semibold text-ink">
-                    {status?.tools ? `${status.tools} 个工具在线` : '先采集证据，再给方案'}
-                  </div>
+                  <div className="text-sm font-semibold text-ink">直接说要办的事</div>
                 </div>
               </div>
 

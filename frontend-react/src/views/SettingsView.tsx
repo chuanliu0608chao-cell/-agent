@@ -201,6 +201,9 @@ export function SettingsView() {
           {test ? (
             <div className={cn('mt-3 rounded-lg px-3 py-2 text-xs', test.ok ? 'bg-ok/10 text-ok' : 'bg-bad/10 text-bad')}>
               {test.message}
+              {test.ok ? (
+                <p className="mt-1 text-[11px] text-muted">测试用的是当前表单。要点右上角「保存」，对话和概览才会改用这套配置。</p>
+              ) : null}
             </div>
           ) : null}
           <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-muted">
@@ -322,7 +325,8 @@ export function SettingsView() {
               <SectionHead title="联网更新" desc="从自定义更新源下载新版运行时（重启生效）" />
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-muted">
-              更新源需为可匿名访问的 HTTPS 地址，指向一个 manifest.json；仅更新本机运行时，不替换 U 盘启动器。
+              没填地址时，启动后对照 GitHub 上已发布的版本。有新版本只打开发布页，不自动下载。
+              填了 HTTPS 清单地址后，仍只更新本机运行时，不替换 U 盘启动器。
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Input
@@ -357,6 +361,14 @@ export function SettingsView() {
                 onClick={async () => {
                   setUpdating(true)
                   try {
+                    const url = updateUrl.trim()
+                    if (url) {
+                      const saved = await api.setUpdateConfig(url)
+                      if (!saved.ok) {
+                        flash(msg(saved.error || '保存失败'))
+                        return
+                      }
+                    }
                     const res = await api.checkUpdate()
                     setUpdateInfo(res)
                     if (!res.ok) flash(msg(res.error || '检查失败'))
@@ -369,7 +381,16 @@ export function SettingsView() {
               >
                 {updating ? <Spinner /> : null} 检查更新
               </Button>
-              {updateInfo?.ok && updateInfo.update_available ? (
+              {updateInfo?.ok && updateInfo.update_available && updateInfo.page_url ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => api.openWebPage(updateInfo.page_url || '')}
+                >
+                  查看发布页
+                </Button>
+              ) : null}
+              {updateInfo?.ok && updateInfo.update_available && updateInfo.manifest && !updateInfo.page_url ? (
                 <Button
                   size="sm"
                   variant="primary"

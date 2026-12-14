@@ -113,7 +113,7 @@ export function DirectoryView() {
   const [error, setError] = useState('')
   const [keyword, setKeyword] = useState('')
   const [cat, setCat] = useState('all')
-  const [onlyNative, setOnlyNative] = useState(false)
+  const [onlyNative, setOnlyNative] = useState(true)
   const [active, setActive] = useState<api.ToolItem | null>(null)
 
   const load = useCallback(async () => {

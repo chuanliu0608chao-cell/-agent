@@ -83,6 +83,15 @@ def test_discover_webview2_runtime_prefers_higher_version(tmp_path):
     assert "159" in found.name
 
 
+def test_field_home_uses_usb_root_when_shelf_is_beside_parent(tmp_path, monkeypatch):
+    usb = tmp_path / "H"
+    (usb / "tools" / "收藏软件库").mkdir(parents=True)
+    exe_dir = usb / "Win10-11"
+    exe_dir.mkdir()
+    assert launcher._field_home(exe_dir) == str((usb / "PortableData").resolve())
+    assert not launcher._field_home(tmp_path / "no-shelf")
+
+
 def test_child_env_forwards_webview2_runtime(tmp_path, monkeypatch):
     """启动器同级发现运行时后，应注入环境变量给子进程。"""
     monkeypatch.setattr(launcher, "_exe_dir", lambda: tmp_path)
@@ -97,6 +106,48 @@ def test_child_env_forwards_webview2_runtime(tmp_path, monkeypatch):
     # 用户显式指定时不覆盖
     monkeypatch.setenv(launcher._ENV_WV2, r"H:\my-runtime")
     assert launcher.child_env()[launcher._ENV_WV2] == r"H:\my-runtime"
+
+
+def test_install_program_extracts_programs_and_shortcuts(tmp_path):
+    payload = tmp_path / "payload.zip"
+    _make_payload(payload, b"web-install", b"helper-install")
+    dest = tmp_path / "app"
+    dest.mkdir()
+    (dest / "portable.flag").write_text("x", encoding="utf-8")
+    seen = []
+
+    def writer(lnk, target, workdir):
+        seen.append((lnk.name, target.name, workdir))
+
+    launcher.install_program(
+        dest, payload,
+        shortcuts=[tmp_path / "打印机排障 Agent.lnk"],
+        shortcut_writer=writer,
+    )
+    assert (dest / "PrinterAgentWeb.exe").read_bytes() == b"web-install"
+    assert (dest / "PrinterAgentHelper.exe").read_bytes() == b"helper-install"
+    assert (dest / launcher.INSTALLED_FLAG).read_text(encoding="utf-8") == launcher.APP_VERSION
+    assert not (dest / "portable.flag").exists()
+    assert seen == [("打印机排障 Agent.lnk", "PrinterAgentWeb.exe", dest)]
+
+
+def test_install_program_can_copy_webview2_runtime(tmp_path):
+    payload = tmp_path / "payload.zip"
+    _make_payload(payload, b"web", b"helper")
+    runtime = tmp_path / "Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64"
+    runtime.mkdir()
+    (runtime / "msedgewebview2.exe").write_bytes(b"wv2")
+    dest = tmp_path / "app"
+    launcher.install_program(dest, payload, shortcuts=[], copy_runtime_from=runtime)
+    assert (dest / runtime.name / "msedgewebview2.exe").read_bytes() == b"wv2"
+
+
+def test_install_block_reason_rejects_legacy_windows(monkeypatch):
+    import webview2_check
+    monkeypatch.setattr(webview2_check, "_legacy_windows", lambda: True)
+    assert launcher.install_block_reason() == launcher._WIN7_BLOCK
+    monkeypatch.setattr(webview2_check, "_legacy_windows", lambda: False)
+    assert launcher.install_block_reason() == ""
 
 
 def test_runtime_dir_prefers_latest_installed(tmp_path, monkeypatch):

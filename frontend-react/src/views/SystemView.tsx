@@ -103,6 +103,7 @@ export function SystemView() {
         } else if (tab === 'errors') {
           const res = await sys.errorReports(7, force)
           setErrors(res)
+          if (!res?.ok && res?.error) setError(res.error)
         } else {
           const res = await sys.optimizationAdvice(force)
           if (!res?.ok) throw new Error(res?.error || '生成优化建议失败')

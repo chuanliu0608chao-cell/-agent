@@ -49,7 +49,7 @@ export function RemoteTab() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <SectionHead title="远程运维" desc="通过 WinRM 对多台电脑做诊断、资产盘点与服务管控。" />
+        <SectionHead title="远程运维" desc="通过 WinRM 对多台电脑做只读诊断和资产盘点。目标机需要已经开启 WinRM。" />
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" onClick={() => run('asset')} disabled={Boolean(loading)}>
             {loading === 'asset' ? <Spinner className="h-3 w-3" /> : <Server size={14} />} 资产盘点

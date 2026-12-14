@@ -2,13 +2,14 @@
 """联网自动更新：检查新版本、下载并校验运行时 exe。
 
 设计边界：
-- 更新源可配置（config.update.manifest_url），强制 HTTPS（开发态 allow_insecure 例外）；
-- 只更新本机 runtime 下的 Web/Helper 两个 exe，不替换 launcher 自身、不执行下载内容；
+- 设置里填了 manifest_url 时仍走该 HTTPS 清单，只更新 runtime 下的 Web/Helper；
+- 没填更新源时，看公开仓库 latest 跳转到的版本号。有新版本只给出发布页，不下载页面、不下载安装包；
+- 不把发布页地址写进配置。配置里的地址永远优先；
 - 下载到 .part 临时文件，SHA256 + 大小校验通过后才原子改名为正式文件并写 .ready；
-- 复用 core.catalog 的 _fetch / _download_to（流式、UA、超时、大小上限）；
-- 网络异常做 3 次退避重试，失败清理临时文件，返回结构化 dict 给前端。
+- 清单下载复用 core.catalog 的 _fetch / _download_to。公开版本只请求一次，超时 8 秒；
+- 网络失败返回结构化 dict，不抛到调用方。
 
-manifest 格式（schema 1）见仓库计划文件；本模块不负责发布/上传。
+本模块不负责发布或上传。
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +31,15 @@ FILES = ("PrinterAgentWeb.exe", "PrinterAgentHelper.exe")
 MAX_FILE_BYTES = 300 * 1024 * 1024
 READY_MARK = ".ready"
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+# 公开仓库的最新正式版。只看跳转后的版本号，不下载页面，也不下载附件。
+GITHUB_LATEST = "https://github.com/chuanliu0608chao-cell/-agent/releases/latest"
+GITHUB_PAGE = "https://github.com/chuanliu0608chao-cell/-agent/releases/tag/v{version}"
+_TAG_URL = re.compile(
+    r"^https://github\.com/chuanliu0608chao-cell/-agent/releases/tag/v(\d+\.\d+\.\d+)$"
+)
+_GITHUB_TIMEOUT = 8
+_RELEASE_CACHE_SECONDS = 600
+_release_cache: Dict[str, Any] = {"at": 0.0, "current": "", "result": None}
 
 
 # ------------------------------------------------------------------ 版本与配置
@@ -108,6 +119,102 @@ def _dir_ready(path: Path, files: Optional[Dict[str, Any]] = None) -> bool:
     return True
 
 
+class _ReleaseRedirect(Exception):
+    def __init__(self, url: str) -> None:
+        super().__init__(url)
+        self.url = url
+
+
+class _StopRedirect(urllib.request.HTTPRedirectHandler):
+    """只收下第一个跳转地址，不继续打开页面或安装包。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        location = newurl or ""
+        raise _ReleaseRedirect(urllib.request.urljoin(req.full_url, location))
+
+
+def _fetch_release_url() -> str:
+    """请求公开仓库的 latest，只取跳转到的版本页地址。"""
+    request = urllib.request.Request(
+        GITHUB_LATEST,
+        headers={"User-Agent": "PrinterAgent-Updater"},
+    )
+    opener = urllib.request.build_opener(_StopRedirect)
+    try:
+        with opener.open(request, timeout=_GITHUB_TIMEOUT) as response:
+            return str(response.geturl() or "")
+    except _ReleaseRedirect as found:
+        return found.url
+
+
+def _parse_release_url(current: str, url: str) -> Dict[str, Any]:
+    match = _TAG_URL.match(str(url or "").strip())
+    if not match:
+        raise RuntimeError("公开版本号无法识别")
+    latest = match.group(1)
+    newer = _version_tuple(latest) > _version_tuple(current)
+    result: Dict[str, Any] = {
+        "ok": True,
+        "current": current,
+        "latest": latest,
+        "update_available": newer,
+        "notes": "",
+        "source": "github",
+    }
+    # 发布页按版本号拼出。跳转地址对不上这个格式就整次作废。
+    if newer:
+        result["page_url"] = GITHUB_PAGE.format(version=latest)
+    return result
+
+
+def _check_github(current: str) -> Dict[str, Any]:
+    now = time.time()
+    cached = _release_cache.get("result")
+    if (
+        isinstance(cached, dict)
+        and _release_cache.get("current") == current
+        and now - float(_release_cache.get("at") or 0) < _RELEASE_CACHE_SECONDS
+    ):
+        return dict(cached)
+    result = _parse_release_url(current, _fetch_release_url())
+    if result.get("ok"):
+        _release_cache["at"] = now
+        _release_cache["current"] = current
+        _release_cache["result"] = dict(result)
+    return result
+
+
+def _check_manifest(current: str, url: str) -> Dict[str, Any]:
+    _validate_url(url)
+    raw = _fetch_with_retry(url)
+    try:
+        manifest = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        raise RuntimeError("更新源返回的内容不是合法 JSON")
+    if not isinstance(manifest, dict):
+        raise RuntimeError("更新源格式错误（顶层不是对象）")
+    files = manifest.get("files")
+    if not isinstance(files, dict):
+        raise RuntimeError("更新源缺少 files 字段")
+    for name in FILES:
+        meta = files.get(name)
+        if not isinstance(meta, dict) or not meta.get("url") or not meta.get("sha256"):
+            raise RuntimeError("更新源缺少 {} 的 url/sha256".format(name))
+        _validate_url(str(meta["url"]))
+    latest = str(manifest.get("version") or "")
+    if not latest:
+        raise RuntimeError("更新源缺少 version 字段")
+    return {
+        "ok": True,
+        "current": current,
+        "latest": latest,
+        "update_available": _version_tuple(latest) > _version_tuple(current),
+        "notes": str(manifest.get("notes") or ""),
+        "source": "manifest",
+        "manifest": manifest,
+    }
+
+
 # ------------------------------------------------------------------ 公开 API
 def check_update() -> Dict[str, Any]:
     """检查是否有新版本。返回结构化结果，永不抛异常到调用方。"""
@@ -115,33 +222,9 @@ def check_update() -> Dict[str, Any]:
         import version as app_version
         current = str(app_version.APP_VERSION)
         url = _manifest_url()
-        _validate_url(url)
-        raw = _fetch_with_retry(url)
-        try:
-            manifest = json.loads(raw.decode("utf-8", errors="replace"))
-        except Exception:
-            raise RuntimeError("更新源返回的内容不是合法 JSON")
-        if not isinstance(manifest, dict):
-            raise RuntimeError("更新源格式错误（顶层不是对象）")
-        files = manifest.get("files")
-        if not isinstance(files, dict):
-            raise RuntimeError("更新源缺少 files 字段")
-        for name in FILES:
-            meta = files.get(name)
-            if not isinstance(meta, dict) or not meta.get("url") or not meta.get("sha256"):
-                raise RuntimeError("更新源缺少 {} 的 url/sha256".format(name))
-            _validate_url(str(meta["url"]))
-        latest = str(manifest.get("version") or "")
-        if not latest:
-            raise RuntimeError("更新源缺少 version 字段")
-        return {
-            "ok": True,
-            "current": current,
-            "latest": latest,
-            "update_available": _version_tuple(latest) > _version_tuple(current),
-            "notes": str(manifest.get("notes") or ""),
-            "manifest": manifest,
-        }
+        if url:
+            return _check_manifest(current, url)
+        return _check_github(current)
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 

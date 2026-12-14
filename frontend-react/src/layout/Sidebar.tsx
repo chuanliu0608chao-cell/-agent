@@ -44,7 +44,7 @@ export function Sidebar() {
     return () => el.removeEventListener('mousedown', stopOnInteractive)
   }, [])
 
-  const core = useMemo(() => NAV.filter((item) => item.group === 'core' && item.to !== '/settings'), [])
+  const core = useMemo(() => NAV.filter((item) => item.primary && item.to !== '/settings'), [])
   const settings = useMemo(() => NAV.find((item) => item.to === '/settings'), [])
 
   useEffect(() => {
@@ -100,7 +100,7 @@ export function Sidebar() {
         </div>
 
         <nav className="mt-4 flex-1 overflow-y-auto px-3 pb-3">
-          <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">工作区</div>
+          <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">入口</div>
           <div className="space-y-0.5">
             {core.map((item) => (
               <SideLink key={item.to} item={item} />

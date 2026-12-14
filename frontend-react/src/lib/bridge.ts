@@ -93,6 +93,7 @@ export async function call<T>(name: string, ...args: unknown[]): Promise<T> {
   const cacheable = CACHEABLE.has(name)
   // agent_* / raw_* 是轮询或流式接口，既不复用也不触发清空
   const streaming = name.startsWith('agent_') || name.startsWith('raw_')
+  const keepsCache = name === 'software_shelf_reveal' || name === 'software_shelf_detail'
   let key = ''
 
   if (cacheable) {
@@ -101,7 +102,7 @@ export async function call<T>(name: string, ...args: unknown[]): Promise<T> {
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data as T
     const running = inflight.get(key)
     if (running) return running as Promise<T>
-  } else if (!streaming) {
+  } else if (!streaming && !keepsCache) {
     // 变更类调用：状态可能已变，清空只读缓存
     cache.clear()
   }

@@ -330,7 +330,7 @@ export function planAutoFix(layers: unknown) {
   return call<{ ok: boolean; items?: { id: string; name: string; risk: string }[]; error?: string }>('plan_auto_fix', layers)
 }
 
-export function createSnapshot(reason = '鎵嬪姩鍒涘缓') {
+export function createSnapshot(reason = '手动创建') {
   return call<{ ok: boolean; snapshot_id?: string; path?: string; error?: string }>('create_snapshot', reason)
 }
 
@@ -2633,6 +2633,8 @@ export interface UpdateCheckResult {
   latest?: string
   update_available?: boolean
   notes?: string
+  source?: string
+  page_url?: string
   manifest?: Record<string, unknown>
   error?: string
 }
@@ -2655,6 +2657,10 @@ export interface UpdateConfigResult {
 
 export function checkUpdate() {
   return call<UpdateCheckResult>('check_update')
+}
+
+export function openWebPage(url: string) {
+  return call<{ ok: boolean; url?: string; error?: string }>('open_web_page', url)
 }
 
 export function downloadUpdate(manifest: Record<string, unknown>) {

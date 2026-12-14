@@ -28,7 +28,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='PrinterAgent_Portable_v5.2.1',
+    name='PrinterAgent_Portable_v5.2.4',
     icon='assets/printer_agent.ico',
     version='version_info.txt',
     debug=False,

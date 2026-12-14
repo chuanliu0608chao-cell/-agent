@@ -1,23 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Bridge 运行层：既有接口 + 4.6.0 新增接口。
+"""Bridge 运行层：字节码旧接口 + 本文件补齐的接口。
 
-实现分两部分：
+1. 旧接口由 ``web_api/_bridge_impl.pyc`` 提供。不要用 ``_bridge_impl.py``
+   整文件替换它：那份源码曾被标成编码损坏残留，已有方法以字节码为准。
+2. 经验库、窗口、截图，以及前端已在调用但字节码没有的接口，由本类按
+   ``core.*`` 做参数归一。不复制底层命令。
+3. 只存在于 ``_bridge_impl.py``、字节码里没有的方法（智能体、新机向导等），
+   在导入结束时按原描述符挂上来，不覆盖字节码里已经在跑的方法。
 
-1. 旧接口（配置、诊断、驱动、打印、工具箱等）由编译产物 ``web_api/bridge.pyc``
-   （Python 3.12）提供。源码在一次编码修复中损坏，残留副本
-   ``bridge.py.corrupt.bak`` 存在中文字符串错位替换，不能作为骨架；
-2. 经验库 / 自学习 / 文件服务器 / 共享修复 共 30 个接口在 pyc 里并不存在，
-   由本文件按 ``core.*`` 的公开函数补齐。
-
-约束：
-- 新增接口只做参数归一与结果包装，不复制底层命令；
-- 返回值必须可 JSON 序列化；
-- 打包时需把 ``web_api/bridge.pyc`` 作为数据文件收集（见 app_web.spec）。
+约束：返回值必须可 JSON 序列化。打包时收集 ``web_api/_bridge_impl.pyc``。
 """
 from __future__ import annotations
 
 import os
+import re
+import subprocess
 import sys
+import threading
 from datetime import datetime
 from importlib.machinery import SourcelessFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -46,9 +45,170 @@ except BaseException:
 
 _BaseBridge = _module.Bridge
 
+_SERVICE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+_TARGET_NAME = re.compile(r"^[A-Za-z0-9.\-_]{1,253}$")
+_DOC_TYPES = {
+    "pdf": ("PDF 文件 (*.pdf)", "所有文件 (*.*)"),
+    "image": ("图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif;*.tif;*.tiff)", "所有文件 (*.*)"),
+    "office": ("Office 文件 (*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx)", "所有文件 (*.*)"),
+}
+
+
+def _flag(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off", ""}:
+        return False
+    return default
+
+
+def _num(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _port(value: Any) -> int:
+    port = _num(value, 5985)
+    if port < 1 or port > 65535:
+        return 5985
+    return port
+
+
+def _service_name(value: Any) -> str:
+    name = str(value or "").strip()
+    if not _SERVICE_NAME.match(name):
+        return ""
+    return name
+
+
+def _targets(value: Any) -> List[str]:
+    if isinstance(value, str):
+        raw = [part.strip() for part in value.split(",")]
+    elif isinstance(value, list):
+        raw = [str(part or "").strip() for part in value]
+    else:
+        raw = []
+    out: List[str] = []
+    for item in raw:
+        if _TARGET_NAME.match(item):
+            out.append(item)
+        if len(out) >= 8:
+            break
+    return out
+
+
+def _toolknit_probe() -> Dict[str, Any]:
+    """识别数据目录里的 ToolKnit：已安装、只有安装包，或还没有。"""
+    from core.paths import data_root
+
+    root = data_root()
+    base = root / "ToolKnit"
+    info = {
+        "has_plugin": False,
+        "plugin_state": "missing",
+        "plugin_path": "",
+        "data_root": str(root),
+    }
+    if not base.is_dir():
+        return info
+    apps: List[str] = []
+    installers: List[str] = []
+    seen = 0
+    base_depth = len(base.parts)
+    for dirpath, dirnames, filenames in os.walk(base):
+        if len(Path(dirpath).parts) - base_depth >= 3:
+            dirnames[:] = []
+        dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+        for name in filenames:
+            seen += 1
+            if seen > 400:
+                break
+            low = name.lower()
+            path = str(Path(dirpath) / name)
+            if low.endswith(".msi") or (low.endswith(".exe") and any(k in low for k in ("setup", "install"))):
+                installers.append(path)
+            elif low.endswith(".exe"):
+                apps.append(path)
+        if seen > 400:
+            break
+    apps.sort(key=lambda item: (0 if "toolknit" in os.path.basename(item).lower() else 1, item.lower()))
+    if apps:
+        info.update({"has_plugin": True, "plugin_state": "ready", "plugin_path": apps[0]})
+        return info
+    if installers:
+        info.update({"plugin_state": "installer", "plugin_path": installers[0]})
+    return info
+
+
+def _load_impl_source():
+    """单独加载 _bridge_impl.py，不替换已经挂上的字节码模块。"""
+    path = _HERE / "_bridge_impl.py"
+    if not path.is_file():
+        return None
+    name = "web_api._bridge_impl_src"
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    from importlib.machinery import SourceFileLoader
+
+    loader = SourceFileLoader(name, str(path))
+    spec = spec_from_loader(name, loader)
+    if spec is None:
+        return None
+    module = module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(name, None)
+        return None
+    return module
+
+
+def _bind_bytecode_gaps(cls) -> None:
+    """挂上字节码没有、源码里已经写好的方法。保留 staticmethod 等描述符。"""
+    src = _load_impl_source()
+    bridge = getattr(src, "Bridge", None) if src is not None else None
+    if bridge is None:
+        return
+    present = set(dir(_BaseBridge))
+    for name, value in bridge.__dict__.items():
+        if name.startswith("__") or name in present or name in cls.__dict__:
+            continue
+        setattr(cls, name, value)
+
 
 class Bridge(_BaseBridge):
-    """在编译产物之上补齐 4.6.0 新增接口。"""
+    """在编译产物之上补齐前端已经在调用的接口。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        # 字节码的 __init__ 没有智能体状态；源码里的 agent_* 依赖这四项。
+        if not hasattr(self, "_agent_lock"):
+            self._agent = None
+            self._agent_signature = None
+            self._agent_state = None
+            self._agent_lock = threading.Lock()
+
+    def attach_window(self, window: Any) -> None:
+        super().attach_window(window)
+        picker = getattr(self, "_pick_oneprinter_files", None)
+        if not callable(picker):
+            return
+        try:
+            from core import oneprinter_print
+            oneprinter_print.set_picker(picker)
+        except Exception:
+            return
 
     # ------------------------------------------------------------ 启动数据
     def get_bootstrap(self) -> Dict[str, Any]:
@@ -660,5 +820,385 @@ class Bridge(_BaseBridge):
             return picked
         return self.screenshot_diagnose(picked.get("path", ""))
 
+    # ------------------------------------------------------------ 前端缺口
+    # 这些名字前端已经在调，字节码和 _bridge_impl.py 都没有。只做转发。
+
+    def check_update(self) -> Dict[str, Any]:
+        from core.updater import check_update
+        return check_update()
+
+    def download_update(self, manifest: Any = None) -> Dict[str, Any]:
+        from core.updater import download_update
+        if not isinstance(manifest, dict):
+            return {"ok": False, "error": "manifest 无效"}
+        return download_update(manifest)
+
+    def get_update_config(self) -> Dict[str, Any]:
+        try:
+            from core.updater import list_installed
+            cfg = app_config.load_config()
+            section = cfg.get("update") if isinstance(cfg.get("update"), dict) else {}
+            return {
+                "ok": True,
+                "manifest_url": str(section.get("manifest_url") or ""),
+                "allow_insecure": bool(section.get("allow_insecure")),
+                "installed": list_installed(),
+            }
+        except Exception as exc:
+            return {"ok": False, "error": "读取更新配置失败：{}".format(exc),
+                    "manifest_url": "", "allow_insecure": False, "installed": []}
+
+    def set_update_config(self, manifest_url: str = "", allow_insecure: Any = False) -> Dict[str, Any]:
+        url = str(manifest_url or "").strip()
+        allow = _flag(allow_insecure)
+        if url:
+            low = url.lower()
+            if not (low.startswith("https://") or (allow and low.startswith("http://"))):
+                return {"ok": False, "error": "更新源必须使用 HTTPS"}
+        try:
+            cfg = app_config.load_config()
+            section = dict(cfg.get("update") or {})
+            section["manifest_url"] = url
+            section["allow_insecure"] = allow
+            cfg["update"] = section
+            app_config.save_config(cfg)
+        except Exception as exc:
+            return {"ok": False, "error": "保存更新源失败：{}".format(exc)}
+        return {"ok": True, "manifest_url": url, "allow_insecure": allow}
+
+    def env_check(self, force: Any = False) -> Dict[str, Any]:
+        from core.env_check import check
+        return check(force=_flag(force))
+
+    def system_inventory(self, force: Any = False) -> Dict[str, Any]:
+        from core.system_insight import inventory
+        return inventory(force=_flag(force))
+
+    def devices_status(self, force: Any = False) -> Dict[str, Any]:
+        from core.system_insight import devices
+        return devices(force=_flag(force))
+
+    def network_detail(self, force: Any = False) -> Dict[str, Any]:
+        from core.system_insight import network_detail
+        return network_detail(force=_flag(force))
+
+    def error_reports(self, days: Any = 7, force: Any = False) -> Dict[str, Any]:
+        """前端按 (days, force) 传参；core 的签名是 (force, days)。"""
+        from core.system_insight import error_reports
+        day_n = max(1, min(30, _num(days, 7)))
+        return error_reports(force=_flag(force), days=day_n)
+
+    def optimization_advice(self, force: Any = False) -> Dict[str, Any]:
+        from core.optimizer import advice
+        return advice(force=_flag(force))
+
+    def list_system_tools(self) -> Dict[str, Any]:
+        from core.system_tools import list_tools
+        return {"ok": True, "items": list_tools()}
+
+    def open_system_tool(self, key: str = "") -> Dict[str, Any]:
+        from core.system_tools import open_tool
+        return open_tool(str(key or ""))
+
+    def software_shelf_overview(self, force: Any = False) -> Dict[str, Any]:
+        from core.software_shelf import overview
+        return overview(force=_flag(force))
+
+    def software_shelf_search(self, query: str = "", category: str = "", kind: str = "",
+                              limit: Any = 120, force: Any = False, scope: str = "") -> Dict[str, Any]:
+        from core.software_shelf import search
+        return search(str(query or ""), str(category or ""), str(kind or ""),
+                      _num(limit, 120), _flag(force), str(scope or ""))
+
+    def software_shelf_root(self) -> Dict[str, Any]:
+        from core.software_shelf import get_root
+        root = get_root()
+        return {"ok": True, "root": root, "exists": os.path.isdir(root)}
+
+    def software_shelf_set_root(self, path: str = "") -> Dict[str, Any]:
+        from core.software_shelf import set_root
+        return set_root(str(path or ""))
+
+    def choose_software_root(self) -> Dict[str, Any]:
+        if self._window is None:
+            return {"ok": False, "error": "窗口未就绪"}
+        path = self._pick_folder()
+        if not path:
+            return {"ok": False, "canceled": True, "error": "未选择目录"}
+        from core.software_shelf import set_root
+        return set_root(path)
+
+    def software_shelf_launch(self, path: str = "") -> Dict[str, Any]:
+        from core.software_shelf import launch
+        return launch(str(path or ""))
+
+    def software_shelf_pin(self, path: str = "", pinned: Any = True) -> Dict[str, Any]:
+        from core.software_shelf import set_pinned
+        return set_pinned(str(path or ""), _flag(pinned, True))
+
+    def software_shelf_note_use(self, path: str = "") -> Dict[str, Any]:
+        from core.software_shelf import record_use
+        return record_use(str(path or ""))
+
+    def software_shelf_detail(self, path: str = "") -> Dict[str, Any]:
+        from core.software_shelf import detail
+        return detail(str(path or ""))
+
+    def software_shelf_reveal(self, path: str = "") -> Dict[str, Any]:
+        from core.software_shelf import reveal
+        return reveal(str(path or ""))
+
+    def open_web_page(self, url: str = "") -> Dict[str, Any]:
+        """只打开 https 网页，给软件库的官网下载用。"""
+        from urllib.parse import urlparse
+        import webbrowser
+
+        raw = str(url or "").strip()
+        parsed = urlparse(raw)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+            return {"ok": False, "error": "只打开 https 官网链接"}
+        try:
+            webbrowser.open(raw)
+        except Exception as exc:
+            return {"ok": False, "error": "打不开链接：{}".format(exc)}
+        return {"ok": True, "url": raw}
+
+    def external_recommended(self) -> Dict[str, Any]:
+        from core.external import recommended_tools
+        return {"ok": True, "items": recommended_tools()}
+
+    def lan_hosts(self, prefix: str = "", timeout_ms: Any = 600,
+                  with_shares: Any = True) -> Dict[str, Any]:
+        from core.toolbox_query import default_prefix, lan_hosts
+        text = str(prefix or "").strip() or default_prefix()
+        try:
+            rows = lan_hosts(
+                text,
+                timeout_ms=max(100, min(3000, _num(timeout_ms, 600))),
+                with_shares=_flag(with_shares, True),
+            )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "hosts": [], "prefix": text}
+        return {"ok": True, "hosts": rows, "prefix": text}
+
+    def tool_directory(self) -> Dict[str, Any]:
+        from core.tool_catalog import directory
+        status = _toolknit_probe()
+        data = directory(has_plugin=bool(status["has_plugin"]))
+        data.update({
+            "plugin_state": status["plugin_state"],
+            "plugin_path": status["plugin_path"],
+            "data_root": status["data_root"],
+        })
+        return data
+
+    def tool_launch_plugin(self) -> Dict[str, Any]:
+        info = _toolknit_probe()
+        path = str(info.get("plugin_path") or "")
+        if not path or not os.path.isfile(path):
+            return {"ok": False, "error": "还没有找到 ToolKnit。把程序文件夹放到数据目录的 ToolKnit 下后再试。"}
+        try:
+            os.startfile(path)  # type: ignore[attr-defined]
+        except Exception as exc:
+            return {"ok": False, "error": "启动失败：{}".format(exc)}
+        if info.get("plugin_state") == "installer":
+            return {"ok": True, "path": path, "installer": path, "message": "已启动 ToolKnit 安装程序"}
+        return {"ok": True, "path": path, "message": "已启动 ToolKnit"}
+
+    def doc_tools_list(self) -> Dict[str, Any]:
+        from core.doc_tools import available
+        return {"ok": True, "items": available()}
+
+    def doc_pick(self, kind: str = "any", multiple: Any = False) -> Dict[str, Any]:
+        if self._window is None:
+            return {"ok": False, "error": "窗口未就绪", "paths": []}
+        types = _DOC_TYPES.get(str(kind or "any"), ("所有文件 (*.*)",))
+        try:
+            import webview
+            picked = self._window.create_file_dialog(
+                webview.OPEN_DIALOG,
+                allow_multiple=_flag(multiple),
+                file_types=types,
+            )
+        except Exception as exc:
+            return {"ok": False, "error": "打开文件选择失败：{}".format(exc), "paths": []}
+        if not picked:
+            return {"ok": False, "canceled": True, "error": "未选择文件", "paths": []}
+        paths = list(picked) if isinstance(picked, (list, tuple)) else [str(picked)]
+        return {"ok": True, "paths": [str(item) for item in paths if item]}
+
+    def doc_pick_dir(self) -> Dict[str, Any]:
+        if self._window is None:
+            return {"ok": False, "error": "窗口未就绪", "paths": []}
+        path = self._pick_folder()
+        if not path:
+            return {"ok": False, "canceled": True, "error": "未选择目录", "paths": []}
+        return {"ok": True, "paths": [path]}
+
+    def doc_tool_run(self, action: str = "", params: Any = None) -> Dict[str, Any]:
+        from core.doc_tools import run
+        data = params if isinstance(params, dict) else {}
+        return run(str(action or ""), data)
+
+    def doc_open_output(self, path: str = "") -> Dict[str, Any]:
+        raw = str(path or "").strip()
+        if not raw:
+            return {"ok": False, "error": "文件不存在"}
+        target = os.path.normpath(raw)
+        if target in {".", ".."} or not os.path.exists(target):
+            return {"ok": False, "error": "文件不存在"}
+        try:
+            subprocess.Popen(["explorer", "/select,", target])
+        except Exception as exc:
+            return {"ok": False, "error": "打开位置失败：{}".format(exc)}
+        return {"ok": True}
+
+    def open_data_folder(self) -> Dict[str, Any]:
+        from core.paths import data_root
+        root = data_root()
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(root))  # type: ignore[attr-defined]
+        except Exception as exc:
+            return {"ok": False, "error": "打开数据目录失败：{}".format(exc)}
+        return {"ok": True, "path": str(root)}
+
+    def remote_check_host(self, host: str = "", user: str = "", password: str = "",
+                          port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_core import check_host
+        target = str(host or "").strip()
+        if not target:
+            return {"ok": False, "host": "", "error": "主机名为空", "details": []}
+        return check_host(target, str(user or ""), str(password or ""), _port(port))
+
+    def remote_batch_diagnosis(self, hosts: Any = None, parallel: Any = 5) -> Dict[str, Any]:
+        from core.remote_batch import batch_diagnosis
+        if not isinstance(hosts, list) or not hosts:
+            return {"ok": False, "error": "主机列表为空", "total": 0, "reachable": 0,
+                    "results": [], "errors": [], "elapsed_s": 0}
+        return batch_diagnosis(hosts, max(1, min(8, _num(parallel, 5))))
+
+    def remote_batch_asset(self, hosts: Any = None, parallel: Any = 5) -> Dict[str, Any]:
+        from core.remote_batch import batch_asset
+        if not isinstance(hosts, list) or not hosts:
+            return {"ok": False, "error": "主机列表为空", "results": []}
+        return batch_asset(hosts, max(1, min(8, _num(parallel, 5))))
+
+    def remote_collect_events(self, hosts: Any = None, parallel: Any = 4,
+                              force_method: str = "auto") -> Dict[str, Any]:
+        from core.remote_events import collect_events_batch, wec_recommended
+        rows = hosts if isinstance(hosts, list) else []
+        data = collect_events_batch(
+            rows,
+            max(1, min(8, _num(parallel, 4))),
+            force_method=str(force_method or "auto"),
+        )
+        if isinstance(data, dict):
+            data["wec_recommended"] = bool(wec_recommended(_num(data.get("total"), len(rows))))
+        return data
+
+    def remote_probe_wec(self, host: str = "") -> Dict[str, Any]:
+        from core.remote_events import probe_wec
+        return probe_wec(str(host or "").strip())
+
+    def remote_list_services(self, host: str = "", user: str = "", password: str = "",
+                             port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import list_services
+        target = str(host or "").strip()
+        if not target:
+            return {"ok": False, "error": "主机名为空", "services": []}
+        return list_services(target, str(user or ""), str(password or ""), _port(port))
+
+    def remote_start_service(self, host: str = "", user: str = "", password: str = "",
+                             service_name: str = "", port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import start_service
+        return self._remote_service(start_service, host, user, password, service_name, port)
+
+    def remote_stop_service(self, host: str = "", user: str = "", password: str = "",
+                            service_name: str = "", port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import stop_service
+        return self._remote_service(stop_service, host, user, password, service_name, port)
+
+    def remote_restart_service(self, host: str = "", user: str = "", password: str = "",
+                               service_name: str = "", port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import restart_service
+        return self._remote_service(restart_service, host, user, password, service_name, port)
+
+    @staticmethod
+    def _remote_service(func, host: str, user: str, password: str,
+                        service_name: str, port: Any) -> Dict[str, Any]:
+        target = str(host or "").strip()
+        name = _service_name(service_name)
+        if not target:
+            return {"ok": False, "error": "主机名为空"}
+        if not name:
+            return {"ok": False, "error": "服务名只允许字母、数字、点、下划线和连字符"}
+        return func(target, str(user or ""), str(password or ""), name, _port(port))
+
+    def remote_list_processes(self, host: str = "", user: str = "", password: str = "",
+                              port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import list_processes
+        target = str(host or "").strip()
+        if not target:
+            return {"ok": False, "error": "主机名为空", "processes": []}
+        return list_processes(target, str(user or ""), str(password or ""), _port(port))
+
+    def remote_kill_process(self, host: str = "", user: str = "", password: str = "",
+                            pid: Any = 0, port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import kill_process
+        target = str(host or "").strip()
+        number = _num(pid, 0)
+        if not target:
+            return {"ok": False, "error": "主机名为空"}
+        if number <= 0:
+            return {"ok": False, "error": "进程号无效"}
+        return kill_process(target, str(user or ""), str(password or ""), number, _port(port))
+
+    def remote_disk_health(self, host: str = "", user: str = "", password: str = "",
+                           port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import disk_health
+        target = str(host or "").strip()
+        if not target:
+            return {"ok": False, "error": "主机名为空"}
+        return disk_health(target, str(user or ""), str(password or ""), _port(port))
+
+    def remote_net_test(self, host: str = "", user: str = "", password: str = "",
+                        targets: Any = None, port: Any = 5985) -> Dict[str, Any]:
+        from core.remote_services import net_test
+        target = str(host or "").strip()
+        items = _targets(targets)
+        if not target:
+            return {"ok": False, "error": "主机名为空", "tests": []}
+        if not items:
+            return {"ok": False, "error": "没有合法的测试目标", "tests": []}
+        return net_test(target, str(user or ""), str(password or ""), items, _port(port))
+
+    def remote_export_assets_csv(self, hosts: Any = None) -> Dict[str, Any]:
+        from core.remote_batch import batch_asset, export_assets_csv
+        rows = hosts if isinstance(hosts, list) else []
+        if rows and all(isinstance(row, dict) and "asset" in row for row in rows):
+            return {"ok": True, "csv": export_assets_csv(rows)}
+        cleaned = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            host = str(row.get("host") or "").strip()
+            if not host:
+                continue
+            cleaned.append({
+                "host": host,
+                "user": str(row.get("user") or ""),
+                "password": str(row.get("password") or ""),
+                "port": _port(row.get("port")),
+            })
+        if not cleaned:
+            return {"ok": False, "error": "主机列表为空", "csv": ""}
+        asset = batch_asset(cleaned, 5)
+        if not asset.get("ok"):
+            return {"ok": False, "error": asset.get("error") or "资产采集失败", "csv": ""}
+        return {"ok": True, "csv": export_assets_csv(asset.get("results") or [])}
+
+
+_bind_bytecode_gaps(Bridge)
 
 __all__ = ["Bridge"]

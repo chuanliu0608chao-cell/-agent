@@ -9,21 +9,28 @@
   都视为缓存失效，整目录重解压，保证拿到的永远是当前启动器对应的运行时；
 - 便携模式：exe 同级存在 portable.flag 时，把 PRINTER_AGENT_HOME 指向
   同级 PortableData，数据全部落 U 盘（用户已显式设置该变量时不覆盖）；
-- 不做安装、不写注册表、不建快捷方式。
+- 在客户电脑上打开时先问：安装到本机，或仅从 U 盘运行。安装只复制程序，
+  不写注册表，不复制软件库。Win7/8 拒绝安装。
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from typing import Optional
+from typing import Callable, List, Optional
 
 from core.paths import ENV_HOME, FLAG_NAME, PORTABLE_DIR, portable_home, runtime_root
 from version import APP_VERSION
 
 FILES = ("PrinterAgentWeb.exe", "PrinterAgentHelper.exe")
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+INSTALLED_FLAG = "installed.flag"
+_WIN7_BLOCK = (
+    "这台是 Windows 7 或 8。当前程序和 U 盘上的 WebView2 159 都不能用。"
+    "Win7 最高只支持 WebView2 109，并且需要单独的旧版程序。"
+)
 
 # WebView2 固定版运行时目录的识别：微软官方解压默认名 + 项目约定名。
 # 目录名前缀（大小写不敏感），必须含 msedgewebview2.exe 才算数。
@@ -88,6 +95,33 @@ def discover_webview2_runtime(base: Path) -> Optional[Path]:
     return candidates[0][1]
 
 
+def _field_home(exe_dir: Path) -> str:
+    """程序放在 U 盘子目录时，数据仍用 U 盘根目录的 PortableData。
+
+    这样 H:\\tools\\收藏软件库 还能被认到。U 盘多为 exFAT，不能做目录联接。
+    """
+    parent = exe_dir.parent
+    shelf = parent / "tools" / "收藏软件库"
+    try:
+        if not shelf.is_dir():
+            return ""
+    except OSError:
+        return ""
+    target = parent / PORTABLE_DIR
+    return str(target.resolve()) if _writable_dir(target) else ""
+
+
+def _writable_dir(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
 def child_env() -> dict:
     """传给 Web / Helper 子进程的环境变量。
 
@@ -101,7 +135,7 @@ def child_env() -> dict:
     env = os.environ.copy()
     exe_dir = _exe_dir()
     if not env.get(ENV_HOME):
-        home = portable_home(exe_dir)
+        home = _field_home(exe_dir) or portable_home(exe_dir)
         if home:
             env[ENV_HOME] = home
     if not env.get(_ENV_WV2):
@@ -327,5 +361,195 @@ def _launch() -> int:
         return 1
 
 
+def install_dir() -> Path:
+    """客户电脑上的安装位置。当前用户可写，不要求管理员。"""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "Programs" / "PrinterAgent"
+
+
+def install_block_reason() -> str:
+    """Win7/8 直接拒绝。WebView2 159 和这份 Python 3.12 程序都跑不起来。"""
+    from webview2_check import _legacy_windows
+    if _legacy_windows():
+        return _WIN7_BLOCK
+    return ""
+
+
+def default_shortcut_paths() -> List[Path]:
+    desktop = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Desktop"
+    start = Path(os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming"))
+    start = start / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    name = "打印机排障 Agent.lnk"
+    return [desktop / name, start / name]
+
+
+def _write_shortcut(lnk: Path, target: Path, workdir: Path) -> None:
+    lnk.parent.mkdir(parents=True, exist_ok=True)
+    script = (
+        "$ws = New-Object -ComObject WScript.Shell; "
+        "$s = $ws.CreateShortcut($env:PA_LNK); "
+        "$s.TargetPath = $env:PA_TARGET; "
+        "$s.WorkingDirectory = $env:PA_WORK; "
+        "$s.Save()"
+    )
+    env = os.environ.copy()
+    env["PA_LNK"] = str(lnk)
+    env["PA_TARGET"] = str(target)
+    env["PA_WORK"] = str(workdir)
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", script],
+        env=env,
+        check=False,
+        timeout=30,
+    )
+
+
+def install_program(
+    dest: Path,
+    payload: Path,
+    shortcuts: Optional[List[Path]] = None,
+    copy_runtime_from: Optional[Path] = None,
+    shortcut_writer: Optional[Callable[[Path, Path, Path], None]] = None,
+) -> Path:
+    """把内嵌的 Web 和 Helper 装到客户电脑。不写 portable.flag，不复制软件库。"""
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(payload) as archive:
+        for name in FILES:
+            archive.extract(name, dest)
+    if (dest / "portable.flag").is_file():
+        (dest / "portable.flag").unlink()
+    (dest / INSTALLED_FLAG).write_text(APP_VERSION, encoding="utf-8")
+    if copy_runtime_from is not None and copy_runtime_from.is_dir():
+        target = dest / copy_runtime_from.name
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(copy_runtime_from, target)
+    writer = shortcut_writer or _write_shortcut
+    web = dest / "PrinterAgentWeb.exe"
+    for lnk in shortcuts or []:
+        writer(lnk, web, dest)
+    return dest
+
+
+def _launch_installed(dest: Path) -> int:
+    web = dest / "PrinterAgentWeb.exe"
+    env = os.environ.copy()
+    env.pop(ENV_HOME, None)
+    runtime = discover_webview2_runtime(dest)
+    if runtime is not None and not env.get(_ENV_WV2):
+        env[_ENV_WV2] = str(runtime)
+    try:
+        subprocess.Popen([str(web)], cwd=str(dest), env=env)
+    except OSError:
+        return 1
+    return 0
+
+
+def _ask_install_or_run() -> str:
+    """返回 install、run 或 cancel。Win7/8 只允许关闭。"""
+    import tkinter as tk
+    from tkinter import messagebox
+
+    blocked = install_block_reason()
+    usb_runtime = discover_webview2_runtime(_exe_dir())
+    try:
+        from webview2_check import _system_runtime_present
+        system_runtime = _system_runtime_present()
+    except Exception:
+        system_runtime = False
+
+    root = tk.Tk()
+    root.title("安装打印机排障 Agent")
+    root.geometry("560x340")
+    root.configure(bg="#18181B")
+    root.resizable(False, False)
+    choice = {"value": "cancel"}
+
+    def pick(value: str) -> None:
+        choice["value"] = value
+        root.destroy()
+
+    fg = "#E4E4E7"
+    tk.Label(
+        root, text="打印机排障 Agent {}".format(APP_VERSION),
+        bg="#18181B", fg=fg, font=("Microsoft YaHei UI", 16, "bold"),
+    ).pack(anchor="w", padx=28, pady=(22, 8))
+
+    if blocked:
+        tk.Label(
+            root, text=blocked, bg="#18181B", fg="#FCA5A5",
+            font=("Microsoft YaHei UI", 10), wraplength=500, justify="left",
+        ).pack(anchor="w", padx=28)
+        tk.Button(root, text="关闭", command=lambda: pick("cancel")).pack(anchor="w", padx=28, pady=24)
+        root.mainloop()
+        return "cancel"
+
+    tk.Label(
+        root,
+        text=(
+            "可以安装到这台电脑：桌面和开始菜单都能打开，拔掉 U 盘后仍可使用。\n"
+            "不复制软件库。这台电脑上没有安装包时，从官网下载。\n"
+            "U 盘上的 WebView2 159 只适用于 Windows 10 和 Windows 11。"
+        ),
+        bg="#18181B", fg="#D4D4D8", font=("Microsoft YaHei UI", 10),
+        wraplength=500, justify="left",
+    ).pack(anchor="w", padx=28)
+
+    copy_var = tk.BooleanVar(value=False)
+    if usb_runtime is not None and not system_runtime:
+        tk.Checkbutton(
+            root, text="这台电脑没有界面组件。从 U 盘复制 WebView2（大约 1 GB，离线才需要）",
+            variable=copy_var, bg="#18181B", fg=fg, selectcolor="#27272A",
+            activebackground="#18181B", activeforeground=fg,
+            font=("Microsoft YaHei UI", 9), wraplength=500, justify="left",
+        ).pack(anchor="w", padx=24, pady=(12, 0))
+    elif system_runtime:
+        tk.Label(
+            root, text="这台电脑已经有 WebView2，安装时不用复制 U 盘上的那份。",
+            bg="#18181B", fg="#A1A1AA", font=("Microsoft YaHei UI", 9),
+            wraplength=500, justify="left",
+        ).pack(anchor="w", padx=28, pady=(12, 0))
+
+    status = tk.Label(root, text="", bg="#18181B", fg="#C4C4CC", font=("Microsoft YaHei UI", 9))
+    status.pack(anchor="w", padx=28, pady=(16, 0))
+
+    row = tk.Frame(root, bg="#18181B")
+    row.pack(anchor="w", padx=28, pady=18)
+
+    def do_install() -> None:
+        status.configure(text="正在安装…")
+        root.update_idletasks()
+        try:
+            runtime = usb_runtime if copy_var.get() else None
+            install_program(
+                install_dir(),
+                _payload(),
+                shortcuts=default_shortcut_paths(),
+                copy_runtime_from=runtime,
+            )
+        except Exception as exc:
+            messagebox.showerror("安装失败", str(exc))
+            return
+        choice["value"] = "install"
+        root.destroy()
+
+    tk.Button(row, text="安装到这台电脑", command=do_install).pack(side="left")
+    tk.Button(row, text="仅从 U 盘运行", command=lambda: pick("run")).pack(side="left", padx=12)
+    root.mainloop()
+    return choice["value"]
+
+
+def main() -> int:
+    if install_block_reason():
+        _ask_install_or_run()
+        return 4
+    choice = _ask_install_or_run()
+    if choice == "run":
+        return _launch()
+    if choice == "install":
+        return _launch_installed(install_dir())
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(_launch())
+    sys.exit(main())

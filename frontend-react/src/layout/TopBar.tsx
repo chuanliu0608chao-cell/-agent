@@ -109,9 +109,9 @@ export function TopBar() {
 
       {/* 品牌区 */}
       <button
-        onClick={() => navigate('/')}
+        onClick={() => navigate('/chat')}
         className="flex min-w-0 shrink-0 items-center gap-2.5 rounded-xl px-1 text-left"
-        aria-label="回到概览"
+        aria-label="回到对话"
       >
         <span className="grid h-9 w-9 place-items-center rounded-xl bg-ink text-white shadow-sm">
           <Printer size={17} />
@@ -130,7 +130,7 @@ export function TopBar() {
         style={isElectron ? NO_DRAG : undefined}
         className="mx-auto hidden items-center gap-0.5 rounded-2xl border border-line bg-bg/70 p-1 md:flex"
       >
-        {NAV.map((item) => {
+        {NAV.filter((item) => item.primary).map((item) => {
           const Icon = item.icon
           const active = isActive(item.to)
           return (

@@ -9,6 +9,7 @@ datas += [('naps2', 'naps2')]
 # web_api/bridge.py 是加载层，实现取自编译产物（改名避免与加载层自身编译产物同名覆盖）；
 # 必须一并打包，否则运行期找不到。
 datas += [('web_api/_bridge_impl.pyc', 'web_api')]
+datas += [('skills', 'skills')]
 datas += collect_data_files('webview')
 # pyzbar 自带 libzbar-64.dll / libiconv.dll，显式打包（可选依赖，缺失不影响其它功能）
 try:

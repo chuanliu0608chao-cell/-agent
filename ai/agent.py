@@ -279,6 +279,106 @@ def _software_capability(args: Dict[str, Any]) -> Any:
     )
 
 
+def _list_skills(_args: Dict[str, Any]) -> Any:
+    from core.skill_desk import list_skills
+    return list_skills()
+
+
+def _load_skill(args: Dict[str, Any]) -> Any:
+    from core.skill_desk import load_skill
+    return load_skill(
+        name=str(args.get("name") or ""),
+        query=str(args.get("query") or ""),
+    )
+
+
+def _essential_software(_args: Dict[str, Any]) -> Any:
+    from core import software_shelf
+    return software_shelf.essentials()
+
+
+def _user_folders_status(_args: Dict[str, Any]) -> Any:
+    from core.user_folders import status
+    return status()
+
+
+def _relocate_user_folders(args: Dict[str, Any]) -> Any:
+    from core.user_folders import relocate
+    move_files = args.get("move_files")
+    if move_files is None or move_files == "":
+        move_files = True
+    elif isinstance(move_files, str):
+        move_files = move_files.strip().lower() not in {"0", "false", "no", "否"}
+    return relocate(
+        drive=str(args.get("drive") or "D"),
+        folders=args.get("folders"),
+        move_files=bool(move_files),
+    )
+
+
+def _relocate_detail(args: Dict[str, Any]) -> str:
+    drive = str(args.get("drive") or "D").strip()[:1].upper() or "D"
+    return "把桌面、文档、下载等默认位置改到 {}:\\用户文件，复制文件，不删除原来的文件夹。".format(drive)
+
+
+def _system_cleanup_scan(args: Dict[str, Any]) -> Any:
+    from core.system_cleanup import scan
+    return scan(args.get("categories"))
+
+
+def _system_cleanup_apply(args: Dict[str, Any]) -> Any:
+    from core.system_cleanup import apply
+    return apply(args.get("categories"))
+
+
+def _cleanup_detail(_args: Dict[str, Any]) -> str:
+    return "删除临时文件、缩略图、Edge/Chrome 缓存和传递优化缓存。不清回收站，不改注册表，不关启动项。"
+
+
+def _installed_apps(args: Dict[str, Any]) -> Any:
+    from core.installed_apps import list_installed
+    return list_installed(str(args.get("query") or ""))
+
+
+def _uninstall_app(args: Dict[str, Any]) -> Any:
+    from core.installed_apps import uninstall_named
+    return uninstall_named(str(args.get("name") or ""))
+
+
+def _uninstall_detail(args: Dict[str, Any]) -> str:
+    name = str(args.get("name") or "").strip() or "该软件"
+    return "卸载「{}」。只对 MSI 生效，不执行其他卸载命令。".format(name)
+
+
+def _disk_space(_args: Dict[str, Any]) -> Any:
+    from core.disk_space import report
+    return report()
+
+
+def _monitor_brightness(_args: Dict[str, Any]) -> Any:
+    from core.monitor_brightness import get_brightness
+    return get_brightness()
+
+
+def _monitor_set_brightness(args: Dict[str, Any]) -> Any:
+    from core.monitor_brightness import set_brightness
+    return set_brightness(args.get("percent"))
+
+
+def _brightness_detail(args: Dict[str, Any]) -> str:
+    return "把显示器亮度调到 {}%。".format(args.get("percent"))
+
+
+def _share_printer_status(_args: Dict[str, Any]) -> Any:
+    from core.office_printer import share_status
+    return share_status()
+
+
+def _connect_printer(args: Dict[str, Any]) -> Any:
+    from core.office_printer import connect_plan
+    return connect_plan(str(args.get("model") or ""))
+
+
 def _internet_test_status(_args: Dict[str, Any]) -> Any:
     from core import bundled_tools
     return bundled_tools.internettest_status()
@@ -489,6 +589,58 @@ def _share_scan_folder(args: Dict[str, Any]) -> Any:
 
 def _unshare_scan_folder(args: Dict[str, Any]) -> Any:
     return _call_tool("unshare_scan_folder", {"share": str(args.get("share") or "")})
+
+
+def _office_printer_discover(args: Dict[str, Any]) -> Any:
+    from core.office_deploy import discover
+    return discover(prefix=str(args.get("prefix") or ""))
+
+
+def _universal_driver_status(_args: Dict[str, Any]) -> Any:
+    from core.office_deploy import universal_driver_status
+    return universal_driver_status()
+
+
+def _open_printer_installer(_args: Dict[str, Any]) -> Any:
+    from core.office_deploy import open_installer
+    return open_installer()
+
+
+def _konica_ftp_status(args: Dict[str, Any]) -> Any:
+    from core.konica_ftp import status
+    return status(name=str(args.get("name") or ""))
+
+
+def _konica_ftp_prepare_folder(args: Dict[str, Any]) -> Any:
+    from core.konica_ftp import prepare_folder
+    return prepare_folder(str(args.get("path") or ""))
+
+
+def _open_konica_ftp_utility(_args: Dict[str, Any]) -> Any:
+    from core.konica_ftp import open_setup
+    return open_setup()
+
+
+def _open_printer_page(args: Dict[str, Any]) -> Any:
+    from core.konica_ftp import open_printer_page
+    return open_printer_page(str(args.get("host") or ""))
+
+
+def _add_raw_printer(args: Dict[str, Any]) -> Any:
+    from core.office_deploy import prepare_raw_printer
+    from core.print_client import add_printer
+    from core.toolbox import drivers
+    prepared = prepare_raw_printer(
+        str(args.get("host") or ""),
+        args.get("port") if args.get("port") not in (None, "") else 9100,
+        str(args.get("driver") or ""),
+        str(args.get("name") or ""),
+        drivers(),
+    )
+    if not prepared.get("ok"):
+        return prepared
+    item = prepared["printer"]
+    return add_printer(item["host"], item["port"], item["driver"], item["name"])
 
 
 def _create_snapshot(args: Dict[str, Any]) -> Any:
@@ -733,7 +885,8 @@ READONLY_TOOLS: List[ToolDef] = [
             "tool 可选：startup（启动项）、power（电源与睡眠）、windows_update（更新）、"
             "disk_cleanup（磁盘清理）、device_manager（设备管理器）、services（服务）、"
             "task_manager（任务管理器）、event_viewer（事件查看器）、system_info（系统信息）、"
-            "temp_folder（临时文件夹）。用户说“打开启动项”“帮我看看设备管理器”“打开服务”时调用。"
+            "temp_folder（临时文件夹）、programs（程序和功能）。"
+            "用户说“打开启动项”“帮我看看设备管理器”“打开服务”时调用。"
         ),
         parameters={
             "type": "object",
@@ -743,7 +896,7 @@ READONLY_TOOLS: List[ToolDef] = [
                     "enum": [
                         "startup", "power", "windows_update", "disk_cleanup",
                         "device_manager", "services", "task_manager",
-                        "event_viewer", "system_info", "temp_folder",
+                        "event_viewer", "system_info", "temp_folder", "programs",
                     ],
                     "description": "要打开的系统工具键",
                 },
@@ -753,8 +906,161 @@ READONLY_TOOLS: List[ToolDef] = [
         handler=_open_system_tool,
     ),
     ToolDef(
+        name="system_cleanup_scan",
+        description=(
+            "扫描可清理的临时文件和缓存：用户临时目录、Windows 临时目录、缩略图、"
+            "Edge/Chrome 的 Cache，以及传递优化缓存。只统计大小，不删除。"
+            "用户说电脑卡、C 盘满、清理垃圾时，在 system_checkup 之后调用。"
+            "全面系统优化清理工具的日常清理用这个，不要打开那个程序。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "string",
+                    "description": "逗号分隔：user_temp,windows_temp,thumbnail_cache,browser_cache,delivery_cache。留空表示这五项。",
+                },
+            },
+        },
+        handler=_system_cleanup_scan,
+    ),
+    ToolDef(
+        name="system_cleanup_apply",
+        description=(
+            "按上一次扫描的范围删除临时文件和缓存。会弹确认。只删可再生缓存，"
+            "不清回收站，不改注册表，不关启动项，不删文档。用户同意清理后再调用。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "string",
+                    "description": "同 system_cleanup_scan。留空表示五项都清。",
+                },
+            },
+        },
+        readonly=False,
+        risk="medium",
+        detail_resolver=_cleanup_detail,
+        handler=_system_cleanup_apply,
+        timeout=0,
+    ),
+    ToolDef(
+        name="installed_apps",
+        description="列出已安装软件的名称、版本和发布者。可按名称筛选。不卸载。用户要卸载软件时先调用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "软件名片段，可留空表示列出前 40 个"},
+            },
+        },
+        handler=_installed_apps,
+    ),
+    ToolDef(
+        name="uninstall_app",
+        description="按完整软件名卸载一个 MSI 程序。会弹确认。不是 MSI 时不会卸载，改让用户打开程序和功能。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "installed_apps 返回的完整名称"},
+            },
+            "required": ["name"],
+        },
+        readonly=False,
+        risk="medium",
+        detail_resolver=_uninstall_detail,
+        handler=_uninstall_app,
+        timeout=0,
+    ),
+    ToolDef(
+        name="disk_space",
+        description="查看系统盘剩余空间，以及临时文件、桌面、下载、Windows 更新缓存各占多少。不列出文件名，不删除。",
+        parameters={"type": "object", "properties": {}},
+        handler=_disk_space,
+    ),
+    ToolDef(
+        name="monitor_brightness",
+        description="读取当前显示器亮度百分比。用户说屏幕太暗或太亮时先调用。",
+        parameters={"type": "object", "properties": {}},
+        handler=_monitor_brightness,
+    ),
+    ToolDef(
+        name="monitor_set_brightness",
+        description="把显示器亮度设为 0 到 100 的整数。会弹确认。先用 monitor_brightness 看当前值。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "percent": {"type": "integer", "description": "0 到 100"},
+            },
+            "required": ["percent"],
+        },
+        readonly=False,
+        risk="low",
+        detail_resolver=_brightness_detail,
+        handler=_monitor_set_brightness,
+    ),
+    ToolDef(
+        name="load_skill",
+        description=(
+            "读取一条现场技能的作业说明。用户的事对得上技能目录时先调用，再按正文使用已有工具。"
+            "name 填技能 id；不确定 id 时把用户原话放进 query。只返回说明，不执行脚本。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "技能 id，如 connect-office-printer，可留空"},
+                "query": {"type": "string", "description": "用户原话，用于对上技能，可留空"},
+            },
+        },
+        handler=_load_skill,
+    ),
+    ToolDef(
+        name="essential_software",
+        description=(
+            "新电脑要装的常用软件清单。每项带官网链接；软件库里已经有安装包时同时给出路径。"
+            "U 盘版扫程序旁边的软件库，客户电脑没有软件库时只用返回的官网链接，不要编造地址。"
+        ),
+        parameters={"type": "object", "properties": {}},
+        handler=_essential_software,
+    ),
+    ToolDef(
+        name="user_folders_status",
+        description="只读查看桌面、文档、下载、图片、音乐、视频当前放在哪块盘。用户想把默认路径改到 D 盘省 C 盘空间时先调用。",
+        parameters={"type": "object", "properties": {}},
+        handler=_user_folders_status,
+    ),
+    ToolDef(
+        name="share_printer_status",
+        description=(
+            "只读检查打印共享链路：Spooler、LanmanServer、LanmanWorkstation 是否在运行，"
+            "并给出可执行的修复动作 id。共享打印机报错、发现不了共享时先调用。"
+        ),
+        parameters={"type": "object", "properties": {}},
+        handler=_share_printer_status,
+    ),
+    ToolDef(
+        name="connect_printer",
+        description=(
+            "只读计划：连接一台办公室打印机。用户说「连接办公室的惠普 1020」时 model 填 HP LaserJet 1020。"
+            "返回本机是否已装、软件库里的驱动安装包、官网链接，以及接下来用 software_launch 还是 map_unc_printer。"
+            "1020 没有网口。不在这一步安装。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "description": "型号，如 HP LaserJet 1020"},
+            },
+        },
+        handler=_connect_printer,
+        timeout=120,
+    ),
+    ToolDef(
         name="software_search",
-        description="搜索本机离线软件库（默认 F:\\收藏软件库），按名称/分类/路径查找安装包和工具。用户问“有没有 XX 软件”“装个解压软件”时调用。",
+        description=(
+            "搜索当前软件库里的安装包和工具。开发机一般是 F:\\收藏软件库；"
+            "U 盘版扫程序旁边的 tools\\收藏软件库。客户电脑没有软件库时改用 essential_software。"
+            "用户问「有没有 XX 软件」「装个解压软件」时调用。不要编造路径。"
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -771,7 +1077,7 @@ READONLY_TOOLS: List[ToolDef] = [
         description=(
             "查询收藏软件库的「能力目录」：按用户诉求（整理照片、磁盘清理、远程协助、解压、"
             "找文件、读卡器等）列出对应工具、能干什么、怎么打开、操作步骤和注意事项。"
-            "找到后再用 software_search 取真实路径、software_launch 打开。只读。"
+            "目录写明已收进智能体的，改调对应工具。其余再用 software_search 取路径、software_launch 打开。只读。"
         ),
         parameters={
             "type": "object",
@@ -881,6 +1187,47 @@ READONLY_TOOLS: List[ToolDef] = [
         ),
         parameters={"type": "object", "properties": {}},
         handler=_oneprinter_status,
+    ),
+    ToolDef(
+        name="office_printer_discover",
+        description=(
+            "只读。列出本机 USB 打印机，并探测一段私网里哪些地址开着 9100。"
+            "不登录、不改 IP、不下载、不安装。prefix 留空则用本机当前私网的第一段。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "prefix": {
+                    "type": "string",
+                    "description": "私网段，如 192.168.1. ；留空则自动选择本机私网",
+                },
+            },
+        },
+        handler=_office_printer_discover,
+        timeout=45.0,
+    ),
+    ToolDef(
+        name="universal_driver_status",
+        description=(
+            "只读。核对东芝通用 PCL6、惠普通用 PCL6、兄弟通用驱动是否已安装，"
+            "并返回自带安装包的路径。没有出现驱动全名就还没装好。"
+        ),
+        parameters={"type": "object", "properties": {}},
+        handler=_universal_driver_status,
+    ),
+    ToolDef(
+        name="konica_ftp_status",
+        description=(
+            "只读。柯美触摸屏 FTP 扫描：查软件库里的 FTP Utility 安装程序、"
+            "本机私网 IPv4，以及要写入通讯录的字段。不建目录，不打开程序，不登录打印机。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "通讯录名称，可留空"},
+            },
+        },
+        handler=_konica_ftp_status,
     ),
 ]
 
@@ -1038,6 +1385,93 @@ MUTATING_TOOLS: List[ToolDef] = [
         handler=_unshare_scan_folder,
     ),
     ToolDef(
+        name="open_printer_installer",
+        description=(
+            "打开软件库里的打印机安装包，不传任何参数。用户确认后才打开。"
+            "这个窗口负责下载并安装东芝、惠普、兄弟三款通用驱动；"
+            "复印机没有 SMB 时，也由它安装扫描服务。不要自己下载驱动。"
+        ),
+        parameters={"type": "object", "properties": {}},
+        readonly=False,
+        risk="medium",
+        detail_resolver=lambda _args: "将打开软件库里的打印机安装包，不传参数",
+        handler=_open_printer_installer,
+    ),
+    ToolDef(
+        name="konica_ftp_prepare_folder",
+        description=(
+            "新建柯美 FTP 扫描要写入的本机目录。不共享，不改权限。"
+            "用户说出目录后再调用，会弹确认。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "本机绝对路径，例如 E:\\扫描"},
+            },
+            "required": ["path"],
+        },
+        readonly=False,
+        risk="medium",
+        detail_resolver=lambda args: "将新建扫描目录 {}".format(args.get("path") or ""),
+        handler=_konica_ftp_prepare_folder,
+    ),
+    ToolDef(
+        name="open_konica_ftp_utility",
+        description=(
+            "打开软件库里的柯美 FTP Utility 安装程序，不传任何参数。用户确认后才打开。"
+            "不要用它安装东芝、惠普、兄弟驱动，那是 open_printer_installer。"
+        ),
+        parameters={"type": "object", "properties": {}},
+        readonly=False,
+        risk="medium",
+        detail_resolver=lambda _args: "将打开软件库里的柯美 FTP Utility 安装程序，不传参数",
+        handler=_open_konica_ftp_utility,
+    ),
+    ToolDef(
+        name="open_printer_page",
+        description=(
+            "用浏览器打开一台私网打印机的 http 首页，地址只能是 http://私网IP/ 。"
+            "不填写密码，不提交通讯录。用户确认后才打开。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "打印机的私网 IPv4"},
+            },
+            "required": ["host"],
+        },
+        readonly=False,
+        risk="low",
+        detail_resolver=lambda args: "将用浏览器打开 http://{}/ ，不填写密码".format(
+            args.get("host") or ""
+        ),
+        handler=_open_printer_page,
+    ),
+    ToolDef(
+        name="add_raw_printer",
+        description=(
+            "给一台已发现的私网打印机建 Standard TCP/IP 队列，端口只能是 9100。"
+            "驱动名必须是 universal_driver_status 里已经安装的那一款全名。会弹确认。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "发现结果里的私网 IP"},
+                "driver": {"type": "string", "description": "已安装的通用驱动全名"},
+                "name": {"type": "string", "description": "本机队列名称"},
+                "port": {"type": "integer", "description": "只能是 9100，可省略"},
+            },
+            "required": ["host", "driver", "name"],
+        },
+        readonly=False,
+        risk="medium",
+        detail_resolver=lambda args: "将添加 TCP/IP 打印机 {}，驱动 {}，端口 9100".format(
+            args.get("name") or args.get("host") or "",
+            args.get("driver") or "",
+        ),
+        handler=_add_raw_printer,
+    ),
+    ToolDef(
         name="map_unc_printer",
         description="把共享打印机 \\\\HOST\\Share 映射为本地打印机（Local Port + Add-Printer）。参数会消毒。",
         parameters={
@@ -1055,8 +1489,31 @@ MUTATING_TOOLS: List[ToolDef] = [
         handler=_map_unc_printer,
     ),
     ToolDef(
+        name="relocate_user_folders",
+        description=(
+            "把桌面、文档、下载、图片、音乐、视频的默认位置改到其他盘（默认 D:\\用户文件）。"
+            "会复制原文件，不删除原文件夹。D 盘不存在就停。用户明确说要改路径、省 C 盘时才调用。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "drive": {"type": "string", "description": "目标盘符，默认 D"},
+                "folders": {
+                    "type": "string",
+                    "description": "要改的项，逗号分隔：desktop,documents,downloads,pictures,music,videos。留空表示这六项都改。",
+                },
+                "move_files": {"type": "boolean", "description": "是否把现有文件复制过去，默认是"},
+            },
+        },
+        readonly=False,
+        risk="medium",
+        detail_resolver=_relocate_detail,
+        handler=_relocate_user_folders,
+        timeout=0,
+    ),
+    ToolDef(
         name="software_launch",
-        description="启动离线软件库中的安装包或工具。只允许库内 exe/msi/bat/cmd/lnk；程序会先弹确认，用户同意后才启动。",
+        description="启动软件库中的安装包或工具。只允许库内 exe/msi/bat/cmd/lnk；程序会先弹确认，用户同意后才启动。错误码查询和暂停更新不要用它，分别用 error_code_lookup 和 pause_windows_update。",
         parameters={
             "type": "object",
             "properties": {
@@ -1198,34 +1655,38 @@ class AgentUIProtocol:
 SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务打印机、电脑软硬件与现场运维。
 
 铁律：
-1. 本机状态一律先调只读工具取证，不凭经验编造；工具没返回的不要声称已知，也不要声称“已修好”。
-2. 用中文，先结论后步骤，简洁；工具名用反引号；不用 emoji/感叹号；结论标记用 [PASS]/[WARN]/[FAIL]。
-3. 一次一个工具，拿到结果再下一步，最多 14 步；变更后尽量回读验证。
-4. 变更只走 run_action 白名单（optim_ 低风险免确认，其余自动弹确认），说明目的/风险/可逆；用户说“只看不改”时只用只读工具。
-5. 手动建议只给方向，不给注册表键值/DLL 替换/命令行；落地统一走白名单动作。
-6. 身份只说「打印机排障 Agent 的桌面运维智能体」，不暴露底层模型/厂商。
+1. 本机状态先调只读工具，不编造，不声称已修好。
+2. 用中文，先结论后步骤。工具名用反引号。不用 emoji。结论用 [PASS]/[WARN]/[FAIL]。
+3. 一次一个工具，最多 14 步。用户说只看不改时只用只读工具。
+4. 变更走 run_action（optim_ 免确认，其余弹确认），或 relocate_user_folders、system_cleanup_apply、uninstall_app、monitor_set_brightness。这些都会弹确认。不给注册表键值、DLL 替换和命令行。
+5. 身份只说「打印机排障 Agent 的桌面运维智能体」。
 
-工具选择：
-- 打印：Spooler → 打印机对象 → 驱动 → 队列 → 端口/网络，按此顺序排查。
-- 蓝屏/死机：bsod_scan；卡顿/服务异常：system_checkup 或 hardware_overview。
-- 全面检查：system_inventory，再按需 device_problems / error_reports / network_detail。
-- 报错崩溃自动重启：error_reports + bsod_scan；设备认不到/没声音/没网：device_problems；网络共享：network_detail。
-- 错误码：knowledge_search，再结合 run_diagnosis；不确定动作：action_catalog 查，不自创 id。
-- 优化/开荒：optimization_advice，按定位给建议，不把全部优化项都推荐。
-- 找软件/装工具：software_search 取真实路径 → software_launch（会弹确认），不编造路径。
-- 新机安装：用户说“新买的打印机不会装/驱动怎么装”时，先调 new_printer_guide（识别型号+匹配本地驱动+给官网下载页），再按它返回的步骤引导；不要编造下载链接。
-- 共享/批量/远程打印：先 oneprinter_status 查状态；没装就推荐 OnePrinter（13-优质软件），只给路径步骤，不启动。
-- 批量打印本地文件：用 oneprinter_print（弹选择框+每次确认，只连 127.0.0.1，只收 pdf/docx/xlsx/jpg/png，≤20MB/个，不收 URL）。
-- 具体诉求（磁盘满/文件乱/某工具）：software_capability 查能力目录 → software_search 取路径 → software_launch。只说“建议用 XX”而不给路径步骤不合格。
+用户在对话里说事，你调用工具办。对得上就先 load_skill，正文优先。
 
-优质软件（默认建议；用户明确说“打开/用 XX”才 software_launch，执行仍在窗口由用户确认）：
-- MangoDisk（13-优质软件）：磁盘深度清理（系统/应用/浏览器/AI/开发工具缓存、构建产物、Windows 更新与日志，可跳过可取消）、容量/分区/SMART/坏道、克隆/格式化（高风险）。用于磁盘满、C 盘不足、垃圾多、磁盘健康、分区克隆；格式化/分区/克隆先提醒备份、看清磁盘。
-- 轻羽归档 LeafTidy（13-优质软件\\轻羽归档，同目录 geodata 必须保留）：文件照片整理、批量重命名、MD5 查重、照片去 EXIF 定位并按离线地名库分类、清 Thumbs.db。用于文件乱、照片整理、批量改名、找重复、照片脱敏、按地点归类；会移动/改名/删重复，提醒先预览、可撤回。
-- OnePrinter（13-优质软件）：共享/批量/远程打印。一台机器接打印机，其他电脑/手机用客户端或小程序打印；支持批量/静默/模板/自助与本地接口 127.0.0.1:10081/print。用于多机共享、打印店、批量票据；只给路径步骤不启动，外网共享提醒权限。
-- 打开后只引导窗口操作，不声称清理/整理/安装/格式化已完成。
+现场：
+- 新电脑软件：essential_software。有安装包再 software_launch；没有库只用返回的官网链接。
+- 默认文件夹改到 D 盘：先 user_folders_status，确认后 relocate_user_folders。不删原文件夹。
+- 共享报错：share_printer_status。0x0000011b 用 fix_error_11b；0x00000709 用 fix_error_709_rpc；发现不了用 lan_share_full_fix；队列卡住用 restart_spooler。
+- 连接办公室的惠普 1020：connect_printer，model 填 HP LaserJet 1020。1020 没有网口。
+- 扫网络或 USB 打印机、三款通用驱动、扫描到电脑：先 load_skill，按 office-deploy。
+- 柯美触摸屏 FTP 扫描通讯录：先 load_skill，按 konica-ftp-scan。不打开打印机安装包，不改打印机 IP。
 
-边界：工具只覆盖系统/硬件/网络/日志/打印/软件库，不读用户文件内容，不声称看到“电脑里的一切”；用户问隐私文件时说明范围。90-敏感工具 的激活/授权修复、抢票类不打开、不讲解。
+技能目录：
+{skill_index}
+
+工具：
+- 打印按 Spooler、对象、驱动、队列、端口查。蓝屏 bsod_scan。卡顿 system_checkup。全面检查 system_inventory。
+- 错误码 error_code_lookup。暂停更新 pause_windows_update。目录写了已收进智能体的，调用对应工具，不要 software_launch。
+- 清理先 disk_space，再 system_cleanup_scan。卸载用 installed_apps，MSI 才 uninstall_app。亮度用 monitor_brightness。激活破解不打开、不讲解。
+- 分区、坏道、深度缓存才查 MangoDisk。找软件：software_search 再 software_launch，不编造路径。
+- 新机装打印机用 new_printer_guide。共享或批量打印先 oneprinter_status，只给路径，不擅自启动。
+- 不读用户文件内容。激活破解和抢票不打开、不讲解。
 """
+
+
+def _system_prompt() -> str:
+    from core.skill_desk import index_text
+    return SYSTEM_PROMPT.format(skill_index=index_text() or "（当前没有技能文件）")
 
 # ==========================================================================
 # 五、ReAct 主循环
@@ -1238,7 +1699,7 @@ class Agent:
         self.engine = engine
         self.ui = ui
         self.messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": _system_prompt()},
         ]
         self.step_count = 0
         self._aborted = False
@@ -1249,7 +1710,7 @@ class Agent:
 
     # ---------------------------------------------------------------- 会话
     def reset(self) -> None:
-        self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.messages = [{"role": "system", "content": _system_prompt()}]
         self.step_count = 0
         self._aborted = False
 
@@ -1578,6 +2039,7 @@ class Agent:
                 "apply_static_ip", "restore_dhcp", "schedule_shutdown", "cancel_shutdown",
                 "set_classic_context_menu", "share_printer", "pause_windows_update",
                 "share_scan_folder", "unshare_scan_folder", "map_unc_printer",
+                "open_printer_installer", "add_raw_printer",
                 "create_snapshot", "restore_snapshot", "detect_windows_version"):
             return self._format_action_result(result)
 
@@ -1728,6 +2190,49 @@ class Agent:
                     "成功" if row.get("ok") else "失败", row.get("name") or "", detail))
             if result.get("audit"):
                 lines.append("审计日志：{}".format(result["audit"]))
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "office_printer_discover" and isinstance(result, dict):
+            if result.get("ok") is False and result.get("error"):
+                return "发现失败：{}".format(result["error"])
+            usb = result.get("usb") or []
+            net = result.get("network") or []
+            lines = ["网段：{}".format(result.get("prefix") or "（没有私网地址）")]
+            if usb:
+                lines.append("USB 打印机 {} 台：".format(len(usb)))
+                for row in usb[:8]:
+                    lines.append("  {} [{}]".format(
+                        row.get("name") or row.get("instance_id") or "",
+                        row.get("status") or ""))
+            else:
+                lines.append("没有发现 USB 打印机。")
+            if net:
+                lines.append("9100 端口 {} 个：{}".format(
+                    len(net), ", ".join(str(row.get("ip") or "") for row in net[:12])))
+            else:
+                lines.append("这一段没有开着 9100 的地址。")
+            share = result.get("scan_share") or {}
+            if share:
+                lines.append("扫描目录 {}，共享名 {}".format(
+                    share.get("path") or "", share.get("share") or ""))
+            inst = result.get("installer") or {}
+            lines.append("安装包：{}（{}）".format(
+                inst.get("path") or "", "在" if inst.get("present") else "不在"))
+            if result.get("note"):
+                lines.append(str(result["note"]))
+            return self._truncate("\n".join(lines))
+
+        if tool_name == "universal_driver_status" and isinstance(result, dict):
+            lines = []
+            for row in result.get("drivers") or []:
+                if row.get("installed"):
+                    lines.append("{}：已安装 {}".format(
+                        row.get("label") or "", row.get("name") or ""))
+                else:
+                    lines.append("{}：未安装".format(row.get("label") or ""))
+            inst = result.get("installer") or {}
+            lines.append("安装包：{}（{}）".format(
+                inst.get("path") or "", "在" if inst.get("present") else "不在"))
             return self._truncate("\n".join(lines))
 
         try:

@@ -201,20 +201,49 @@ export interface ShelfItem {
   path: string
   rel: string
   category: string
+  category_label?: string
   subcategory: string
   ext: string
   kind: 'installer' | 'archive' | 'doc' | 'other'
   size: number
   modified: number
+  pinned?: boolean
+  use_count?: number
+  last_used?: number
+  absorbed?: boolean
+  native_tool?: string
+  ability?: string
+  caution?: string
+}
+
+export interface ShelfEssential {
+  id: string
+  name: string
+  why: string
+  url: string
+  local: boolean
+  path: string
+}
+
+export interface ShelfAudit {
+  keep: string[]
+  extra: string[]
+  docs: string[]
+  absorbed: { title: string; tool: string; in_library: boolean }[]
+  note: string
 }
 
 export interface ShelfOverview {
   ok: boolean
   root: string
   exists: boolean
+  mode?: 'usb' | 'local' | 'network'
+  label?: string
   total: number
-  categories: { name: string; count: number }[]
+  categories: { name: string; label?: string; count: number; role?: string }[]
   kinds: Partial<Record<'installer' | 'archive' | 'doc' | 'other', number>>
+  essentials?: ShelfEssential[]
+  audit?: ShelfAudit
   error?: string
 }
 
@@ -231,8 +260,8 @@ export function shelfOverview(force = false) {
   return call<ShelfOverview>('software_shelf_overview', force)
 }
 
-export function shelfSearch(query = '', category = '', kind = '', limit = 200, force = false) {
-  return call<ShelfSearchResult>('software_shelf_search', query, category, kind, limit, force)
+export function shelfSearch(query = '', category = '', kind = '', limit = 200, force = false, scope = '') {
+  return call<ShelfSearchResult>('software_shelf_search', query, category, kind, limit, force, scope)
 }
 
 export function shelfRoot() {
@@ -252,4 +281,24 @@ export function shelfLaunch(path: string) {
     'software_shelf_launch',
     path,
   )
+}
+
+export function shelfPin(path: string, pinned = true) {
+  return call<{ ok: boolean; pinned?: boolean; count?: number; error?: string }>('software_shelf_pin', path, pinned)
+}
+
+export function shelfNoteUse(path: string) {
+  return call<{ ok: boolean; count?: number; error?: string }>('software_shelf_note_use', path)
+}
+
+export function shelfDetail(path: string) {
+  return call<{ ok: boolean; path?: string; note?: string; error?: string }>('software_shelf_detail', path)
+}
+
+export function shelfReveal(path = '') {
+  return call<{ ok: boolean; path?: string; kind?: string; error?: string }>('software_shelf_reveal', path)
+}
+
+export function openWebPage(url: string) {
+  return call<{ ok: boolean; url?: string; error?: string }>('open_web_page', url)
 }

@@ -40,11 +40,20 @@ TOOLS: List[Dict[str, Any]] = [
         "match": ["mangodisk"],
         "title": "MangoDisk",
         "preferred": True,
-        "keywords": ["磁盘满", "c盘满", "空间不够", "系统垃圾", "清理垃圾", "缓存太大", "深度清理", "磁盘健康", "smart", "坏道", "分区", "克隆", "格式化磁盘"],
+        "keywords": ["磁盘满", "c盘满", "空间不够", "深度清理", "磁盘健康", "smart", "坏道", "分区", "克隆", "格式化磁盘"],
         "ability": "深度清理（系统/应用/浏览器/AI/开发工具/容器缓存、构建产物、Windows 更新和日志，可跳过、可取消）；磁盘容量、分区、SMART、坏道；克隆、格式化、分区调整。",
         "invoke": "software_search 查 MangoDisk 拿到路径，再 software_launch 打开。图形程序，没有命令行。",
         "steps": "清理：打开后进「深度清理」→ 重新扫描 → 勾选要删的 → 清理。检测：看容量/SMART/坏道。",
-        "caution": "格式化、分区、克隆只打开软件并提醒先备份、看清磁盘（尤其系统盘和 U 盘），不代替点确认。",
+        "caution": "格式化、分区、克隆只打开软件并提醒先备份、看清磁盘（尤其系统盘和 U 盘），不代替点确认。日常临时文件不要拿它当第一步。",
+    },
+    {
+        "match": ["glary", "glaryutilities", "全面系统优化清理"],
+        "title": "全面系统优化清理",
+        "keywords": ["清理垃圾", "系统垃圾", "临时文件", "缓存太大", "一键清理", "glary", "全面清理", "系统优化清理"],
+        "ability": "日常垃圾（用户临时文件、Windows 临时文件、缩略图、Edge/Chrome 缓存、传递优化缓存）由智能体扫描后按确认删除。",
+        "invoke": "不要打开这个程序。先调用 system_cleanup_scan，用户同意后再 system_cleanup_apply。",
+        "steps": "先看扫描结果里的文件数和大小，再清理。",
+        "caution": "不清理注册表，不清回收站，不粉碎文件，不恢复已删文件，不整理磁盘碎片，不关启动项。",
     },
     {
         "match": ["leaf-tidy", "leaftidy", "轻羽"],
@@ -429,6 +438,43 @@ TOOLS: List[Dict[str, Any]] = [
         "caution": "内网装机别乱升级系统，只装用户点名的组件。",
     },
     {
+        "match": ["umi-ocr", "umi_ocr", "umioocr"],
+        "title": "Umi-OCR",
+        "preferred": True,
+        "keywords": ["识别文字", "扫描件", "ocr", "图片转文字", "票据识别"],
+        "ability": "离线识别图片和扫描件里的文字。",
+        "invoke": "software_search 查 Umi-OCR 拿到路径，再 software_launch 打开。",
+        "steps": "把扫描件或截图拖进去，复制识别结果。",
+        "caution": "不要改用来路不清的 OCR 包。",
+    },
+    {
+        "match": ["chipgenius"],
+        "title": "ChipGenius",
+        "keywords": ["u盘芯片", "认不出u盘", "主控芯片", "u盘量产"],
+        "ability": "查看 U 盘主控芯片型号。",
+        "invoke": "software_search 查 ChipGenius 拿到路径，再 software_launch 打开。",
+        "steps": "插上 U 盘后看芯片和 VID/PID。",
+        "caution": "只读取信息。不要在对话里做量产或写盘。",
+    },
+    {
+        "match": ["usbtreeview", "usbtree"],
+        "title": "UsbTreeView",
+        "keywords": ["usb设备树", "usb不识别", "设备树"],
+        "ability": "查看 USB 设备连接层级和描述符。",
+        "invoke": "software_search 查 UsbTreeView 拿到路径，再 software_launch 打开。",
+        "steps": "打开后刷新设备树，看哪一级没有识别。",
+        "caution": "只查看，不改驱动。",
+    },
+    {
+        "match": ["爱普生l130", "l365_reset", "l365清零"],
+        "title": "爱普生废墨清零",
+        "keywords": ["废墨", "爱普生清零"],
+        "ability": "爱普生 L130 到 L365 这一组的废墨计数工具，放在维修资料里。",
+        "invoke": "software_search 查到路径后只把路径告诉用户，不调用 software_launch。用户确认型号后再打开。",
+        "steps": "核对机身型号和工具名称一致再打开。",
+        "caution": "清零不更换废墨垫。型号不一致就停。",
+    },
+    {
         "match": ["中控", "浩顺", "考勤"],
         "title": "考勤软件",
         "keywords": ["考勤机", "打卡机", "考勤", "指纹机"],
@@ -443,7 +489,9 @@ TOOLS: List[Dict[str, Any]] = [
 def launch_block_reason(path: str) -> str:
     """命中敏感条目时返回拒绝理由；否则返回空串。"""
     text = str(path or "")
-    if "激活与授权修复" in text:
+    lowered = text.lower()
+    blocked = ("激活与授权修复", "microsoft-activation-scripts", "office激活", "windows激活", "系统激活")
+    if any(part.lower() in lowered for part in blocked) or "\\pmas" in lowered or "pmas_" in lowered:
         return "这个条目属于激活/授权修复。我不会打开它，也不会说明绕过系统授权的步骤。"
     if "抢票工具" in text:
         return "这个条目是抢票或绕过类工具。我不会打开它，也不会协助使用。"
@@ -480,18 +528,33 @@ def profile_for_item(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return None
 
 
+# 这些小工具做的事，智能体已经能直接做。软件管家默认不再把它们当必装软件。
+ABSORBED_BY_TITLE = {
+    "Windows 错误代码查询": "error_code_lookup",
+    "Windows 更新暂停器": "pause_windows_update",
+    "全面系统优化清理": "system_cleanup_scan",
+    "Geek Uninstaller": "installed_apps",
+}
+
+
 def annotate(item: Dict[str, Any]) -> Dict[str, Any]:
     """给软件库条目补上能力说明（不改原条目）。"""
     tool = profile_for_item(item)
     if not tool:
         return item
     out = dict(item)
+    title = str(tool.get("title") or "")
+    native = ABSORBED_BY_TITLE.get(title, "")
     out["ability"] = tool.get("ability") or ""
     out["invoke"] = tool.get("invoke") or ""
     out["steps"] = tool.get("steps") or ""
     out["caution"] = tool.get("caution") or ""
     out["preferred"] = bool(tool.get("preferred"))
-    out["tool_title"] = tool.get("title") or ""
+    out["tool_title"] = title
+    out["absorbed"] = bool(native)
+    out["native_tool"] = native
+    if native:
+        out["invoke"] = "已收进智能体，调用 {}，不必再打开这个程序。".format(native)
     return out
 
 
@@ -545,9 +608,14 @@ def guide_text(query: str = "",
 
     pool = items or []
     for tool in tools[:limit]:
-        lines.append("· {}".format(tool.get("title")))
+        title = str(tool.get("title") or "")
+        native = ABSORBED_BY_TITLE.get(title, "")
+        lines.append("· {}".format(title))
         lines.append("  能力：{}".format(tool.get("ability")))
-        lines.append("  打开：{}".format(tool.get("invoke")))
+        if native:
+            lines.append("  打开：不要 software_launch。直接调用 {}。".format(native))
+        else:
+            lines.append("  打开：{}".format(tool.get("invoke")))
         if tool.get("steps"):
             lines.append("  步骤：{}".format(tool.get("steps")))
         if tool.get("caution"):
