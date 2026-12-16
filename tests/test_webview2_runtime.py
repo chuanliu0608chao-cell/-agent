@@ -22,7 +22,7 @@ def test_runtime_major(tmp_path):
 def test_env_runtime_honored(tmp_path, monkeypatch):
     runtime = _make_runtime(tmp_path, "Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64")
     monkeypatch.setenv("PRINTER_AGENT_WEBVIEW2_RUNTIME", str(runtime))
-    monkeypatch.setattr(wv, "_legacy_windows", lambda: False)
+    monkeypatch.setattr(wv, "_is_pre_win10", lambda: False)
     assert wv.fixed_runtime_dir() == runtime.resolve()
 
 
@@ -31,7 +31,7 @@ def test_scan_recognizes_official_dir_name(tmp_path, monkeypatch):
     runtime = _make_runtime(tmp_path, "Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64")
     monkeypatch.delenv("PRINTER_AGENT_WEBVIEW2_RUNTIME", raising=False)
     monkeypatch.setattr(wv, "_exe_dir", lambda: tmp_path)
-    monkeypatch.setattr(wv, "_legacy_windows", lambda: False)
+    monkeypatch.setattr(wv, "_is_pre_win10", lambda: False)
     assert wv.fixed_runtime_dir() == runtime
 
 
@@ -45,7 +45,7 @@ def test_empty_dir_not_treated_as_runtime(tmp_path, monkeypatch):
 def test_win7_rejects_runtime_above_109(tmp_path, monkeypatch):
     """Win7/8.x 上高于 109 的固定版运行时会被忽略，避免启动即失败。"""
     runtime = _make_runtime(tmp_path, "Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64")
-    monkeypatch.setattr(wv, "_legacy_windows", lambda: True)
+    monkeypatch.setattr(wv, "_is_pre_win10", lambda: True)
     assert wv._usable_runtime(runtime) is False
     monkeypatch.setenv("PRINTER_AGENT_WEBVIEW2_RUNTIME", str(runtime))
     monkeypatch.setattr(wv, "_exe_dir", lambda: tmp_path.parent)
@@ -54,7 +54,7 @@ def test_win7_rejects_runtime_above_109(tmp_path, monkeypatch):
 
 def test_win7_accepts_runtime_109(tmp_path, monkeypatch):
     runtime = _make_runtime(tmp_path, "Microsoft.WebView2.FixedVersionRuntime.109.0.1518.78.x64")
-    monkeypatch.setattr(wv, "_legacy_windows", lambda: True)
+    monkeypatch.setattr(wv, "_is_pre_win10", lambda: True)
     assert wv._usable_runtime(runtime) is True
 
 
@@ -73,7 +73,7 @@ def test_configure_uses_fixed_when_no_system(tmp_path, monkeypatch):
     runtime = _make_runtime(tmp_path, "Microsoft.WebView2.FixedVersionRuntime.109.0.1518.78.x64")
     monkeypatch.setenv("PRINTER_AGENT_WEBVIEW2_RUNTIME", str(runtime))
     monkeypatch.setattr(wv, "_system_runtime_present", lambda: False)
-    monkeypatch.setattr(wv, "_legacy_windows", lambda: True)
+    monkeypatch.setattr(wv, "_is_pre_win10", lambda: True)
     settings = {}
     wv.configure_runtime(settings)
     assert settings["WEBVIEW2_RUNTIME_PATH"] == str(runtime)

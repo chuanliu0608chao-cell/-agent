@@ -11,6 +11,9 @@ staging_web/
 build_web/
 *.spec.bak
 
+# ---- 预置配置（含可还原的模型 key 与管理员口令哈希，绝不入库）----
+provision.json
+
 # ---- Python 缓存 ----
 __pycache__/
 *.py[cod]

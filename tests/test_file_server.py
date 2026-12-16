@@ -246,3 +246,76 @@ def test_set_root_persists_and_rejects_empty(monkeypatch, tmp_path):
     assert result["ok"] is True
     assert target.is_dir()
     assert state["file_server"]["root"] == str(target.resolve())
+
+
+# ------------------------------------------------------------------ 默认鉴权
+def test_start_server_generates_token_when_missing(tmp_path):
+    """不给 token 时必须自动生成，不能对局域网匿名开放。"""
+    root = tmp_path / "SerFile"
+    root.mkdir()
+    (root / "a.txt").write_text("ok", encoding="utf-8")
+    file_server._server = None
+    try:
+        result = file_server.start_server(port=0, token="", root=str(root))
+        assert result["ok"] is True
+        assert result.get("token_generated") is True
+        assert len(result.get("token") or "") >= 16
+        base = "http://127.0.0.1:{}".format(file_server.server_status()["port"])
+        # 无 token 访问必须被拒
+        assert _get(base, "/")[0] == 403
+        assert _get(base, "/", token=result["token"])[0] == 200
+    finally:
+        file_server.stop_server()
+        file_server._server = None
+
+
+def test_start_server_keeps_explicit_token(tmp_path):
+    """显式给了 token 就原样使用，不覆盖。"""
+    root = tmp_path / "SerFile"
+    root.mkdir()
+    file_server._server = None
+    try:
+        result = file_server.start_server(port=0, token="mysecret", root=str(root))
+        assert result["ok"] is True
+        assert result.get("token_generated") is None
+        base = "http://127.0.0.1:{}".format(file_server.server_status()["port"])
+        assert _get(base, "/", token="mysecret")[0] == 200
+        assert _get(base, "/", token="wrong")[0] == 403
+    finally:
+        file_server.stop_server()
+        file_server._server = None
+
+
+def test_start_server_blank_token_also_generated(tmp_path):
+    """只含空白的 token 同样视为未提供。"""
+    root = tmp_path / "SerFile"
+    root.mkdir()
+    file_server._server = None
+    try:
+        result = file_server.start_server(port=0, token="   ", root=str(root))
+        assert result.get("token_generated") is True
+        assert result.get("token")
+    finally:
+        file_server.stop_server()
+        file_server._server = None
+
+
+def test_write_atomic_leaves_no_partial_file(tmp_path, monkeypatch):
+    """上传写入必须是原子的：失败时不留半截文件。"""
+    target = tmp_path / "big.bin"
+    file_server._write_atomic(target, b"complete")
+    assert target.read_bytes() == b"complete"
+    assert not (tmp_path / "big.bin.part").exists()
+
+    # 改名阶段失败：目标文件不得出现，临时文件必须清掉
+    second = tmp_path / "second.bin"
+
+    def fail_replace(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(file_server.os, "replace", fail_replace)
+    with pytest.raises(OSError):
+        file_server._write_atomic(second, b"half-written")
+
+    assert not second.exists()
+    assert not (tmp_path / "second.bin.part").exists()

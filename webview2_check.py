@@ -167,7 +167,7 @@ def runtime_major(path: Path) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
-def _legacy_windows() -> bool:
+def _is_pre_win10() -> bool:
     """是否为 Win7/8/8.1（WebView2 仅支持到 109）。非 Windows / 读取失败一律返回 False。"""
     if os.name != "nt" or winreg is None:
         return False
@@ -194,7 +194,7 @@ def _usable_runtime(path: Path) -> bool:
     """运行时目录是否真实可用：含主程序，且在 Win7 上版本不高于 109。"""
     if not (path / _WV2_EXE).is_file():
         return False
-    if _legacy_windows():
+    if _is_pre_win10():
         major = runtime_major(path)
         if major is not None and major > _WIN7_MAX_RUNTIME_MAJOR:
             print(

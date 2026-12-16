@@ -175,6 +175,16 @@ def _portable_env_prefix() -> str:
     return "$env:PRINTER_AGENT_HOME='{}'; ".format(root.replace("'", "''"))
 
 
+def _ps_sq(value: Any) -> str:
+    """把任意文本包成 PowerShell 单引号字符串字面量。
+
+    PowerShell 单引号串里没有转义序列，唯一的逃逸手段是把单引号连写两次。
+    不做这一步的话，参数里一个 ' 就能提前闭合字符串，让后面的内容变成
+    独立语句并以管理员权限执行。
+    """
+    return "'" + str(value if value is not None else "").replace("'", "''") + "'"
+
+
 def _launch_helper(arg_list: str, timeout: int = 180) -> dict:
     """通过 Start-Process -Verb RunAs 拉起同目录 Helper（frozen 时 exe，否则 py）。"""
     if getattr(sys, "frozen", False):
@@ -191,8 +201,10 @@ def _launch_helper(arg_list: str, timeout: int = 180) -> dict:
         file_path = sys.executable
         arg_list = f'"{helper}" {arg_list}'
 
+    # file_path 与 arg_list 都必须过 _ps_sq：它们被嵌进 PowerShell 的单引号串里，
+    # 原始文本里的单引号会提前闭合字符串，把后续内容变成以管理员身份执行的语句。
     ps = f'''
-{_portable_env_prefix()}$p = Start-Process -FilePath '{file_path}' -ArgumentList '{arg_list}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+{_portable_env_prefix()}$p = Start-Process -FilePath {_ps_sq(file_path)} -ArgumentList {_ps_sq(arg_list)} -Verb RunAs -Wait -PassThru -WindowStyle Hidden
 if ($null -eq $p) {{ exit 2 }}
 exit $p.ExitCode
 '''
@@ -352,10 +364,43 @@ def run_elevated_payload(payload: dict) -> dict:
     return result
 
 
+def _validate_unc_args(host: str, share: str, driver: str, printer_name: str) -> str:
+    """拼命令前校验 UNC 四个参数，返回空串表示通过，否则返回拒绝原因。
+
+    必须在这里挡住：core.unc._safe_arg 是在提权 Helper 进程里才跑的，
+    那时参数已经拼进 PowerShell 并提权执行，校验已经晚了。
+    规则与 core.unc._safe_arg 保持一致，直接复用它，避免两处规则漂移。
+    """
+    try:
+        from core.unc import _safe_arg
+    except Exception as exc:
+        return "UNC 校验模块不可用：{}".format(exc)
+    try:
+        _safe_arg(host, "主机名")
+        _safe_arg(share, "共享名")
+        _safe_arg(driver, "驱动")
+        _safe_arg(printer_name, "打印机名")
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:
+        return "UNC 参数校验失败：{}".format(exc)
+    return ""
+
+
 def run_elevated_unc(host: str, share: str, driver: str, printer_name: str) -> dict:
     """提权执行 UNC → Local Port 映射。"""
     target = "\\\\{}\\{}".format(host, share)
     started = time.time()
+
+    # fail-closed：参数不合法就不弹 UAC、不拼命令、不提权。
+    invalid = _validate_unc_args(host, share, driver, printer_name)
+    if invalid:
+        result = _failure("bad_params", invalid)
+        _audit("unc_map", target, False, detail="driver={}; printer={}".format(driver, printer_name),
+               error=invalid, duration_ms=int((time.time() - started) * 1000),
+               mode="unc", reason_code="bad_params")
+        return result
+
     out_file = os.path.join(tempfile.gettempdir(), "pa_unc_map.json")
     try:
         if os.path.exists(out_file):

@@ -1198,6 +1198,102 @@ class Bridge(_BaseBridge):
             return {"ok": False, "error": asset.get("error") or "资产采集失败", "csv": ""}
         return {"ok": True, "csv": export_assets_csv(asset.get("results") or [])}
 
+    # ------------------------------------------------------------ 预置与超级管理员
+    # 这四个方法在字节码里已有实现，所以必须定义在本类（加载层）里才能覆盖：
+    # _bind_bytecode_gaps 只补字节码缺失的方法，不会覆盖已有方法。
+    # 行为：没预置时完全走字节码原逻辑；预置了口令时，未解锁一律拒绝。
+
+    @staticmethod
+    def _provision():
+        from core import provision
+        return provision
+
+    @staticmethod
+    def _admin_denied() -> Dict[str, Any]:
+        return {"ok": False, "error": "需要超级管理员口令", "locked": True}
+
+    def provision_status(self) -> Dict[str, Any]:
+        """给前端判断"模型配置要不要隐藏"用；不含 key 本身。"""
+        from core import provision
+        info = provision.describe()
+        info["ok"] = True
+        info["locked"] = not provision.unlocked()
+        return info
+
+    def admin_unlock(self, passphrase: str = "") -> Dict[str, Any]:
+        from core import provision
+        return provision.unlock(str(passphrase or ""))
+
+    def admin_lock(self) -> Dict[str, Any]:
+        from core import provision
+        provision.lock()
+        return {"ok": True}
+
+    # ------------------------------------------------------------ 命令直执
+    # 开关只由超级管理员改：预置了口令时，未解锁不能打开这个口子。
+    # 打开后模型可以让任意 PowerShell 命令在本机以当前用户权限执行，
+    # 唯一的闸门是确认弹窗（完整命令 + 输入 CONFIRM）。
+
+    def shell_exec_status(self) -> Dict[str, Any]:
+        """命令直执的当前状态：开关、审计路径、拒绝规则数。不含任何命令内容。"""
+        from core import shell_exec
+        info = shell_exec.describe()
+        info["ok"] = True
+        return info
+
+    def shell_exec_set(self, enabled: Any = False) -> Dict[str, Any]:
+        from core import provision
+        if not provision.unlocked():
+            return self._admin_denied()
+        try:
+            cfg = app_config.load_config()
+            section = dict(cfg.get("shell_exec") or {})
+            section["enabled"] = bool(enabled)
+            cfg["shell_exec"] = section
+            app_config.save_config(cfg)
+        except Exception as exc:
+            return {"ok": False, "error": "保存失败：{}".format(exc)}
+        return {"ok": True, "enabled": bool(enabled)}
+
+    def shell_exec_audit(self, limit: Any = 20) -> Dict[str, Any]:
+        from core import shell_exec
+        return shell_exec.read_audit(limit)
+
+    def config_audit(self, limit: Any = 20) -> Dict[str, Any]:
+        """配置变更记录：哪个键在什么时候变了。不含任何凭据值。"""
+        from core import config_audit
+        return config_audit.read(limit)
+
+    def get_ai_config(self) -> Dict[str, Any]:
+        from core import provision
+        if not provision.unlocked():
+            return self._admin_denied()
+        result = super().get_ai_config()
+        # 预置生效时别把"没有 key"暴露成可编辑的空框：前端据此判断是否隐藏表单。
+        if isinstance(result, dict) and result.get("ok"):
+            cfg = result.get("config")
+            if isinstance(cfg, dict):
+                cfg["provisioned"] = provision.enabled()
+        return result
+
+    def save_ai_config(self, data: Any = None) -> Dict[str, Any]:
+        from core import provision
+        if not provision.unlocked():
+            return self._admin_denied()
+        return super().save_ai_config(data)
+
+    def reveal_ai_key(self) -> Dict[str, Any]:
+        from core import provision
+        if not provision.unlocked():
+            return self._admin_denied()
+        return super().reveal_ai_key()
+
+    def test_ai_connection(self, data: Any = None) -> Dict[str, Any]:
+        from core import provision
+        if not provision.unlocked():
+            return {"ok": False, "message": "需要超级管理员口令", "locked": True}
+        return super().test_ai_connection(data)
+
 
 _bind_bytecode_gaps(Bridge)
 

@@ -525,6 +525,19 @@ def _run_action(args: Dict[str, Any]) -> Any:
     return run_elevated_action(action_id)
 
 
+def _run_powershell(args: Dict[str, Any]) -> Any:
+    """命令直执。不提权；灾难性命令在这里再查一遍，防止有调用路径绕过确认。"""
+    from core import shell_exec
+
+    command = str(args.get("command") or "")
+    # 命中拒绝清单时直接返回，不弹确认：这类命令一旦执行就不可挽回。
+    verdict = shell_exec.check(command)
+    if not verdict.get("ok"):
+        return {"ok": False, "error": verdict.get("reason", "命令被拒绝"),
+                "category": verdict.get("category", ""), "executed": False}
+    return shell_exec.run(command, args.get("timeout"))
+
+
 def _call_tool(tool_id: str, params: Dict[str, Any]) -> Any:
     from core.toolbox import run_elevated_tool
     return run_elevated_tool(tool_id, params)
@@ -1598,15 +1611,73 @@ MUTATING_TOOLS: List[ToolDef] = [
     ),
 ]
 
+# 命令直执工具单独放，不进 MUTATING_TOOLS / TOOL_INDEX：
+# 那些是静态表，测试和外部模块直接引用它们；命令直执必须受配置开关控制，
+# 混进静态表等于开关失效（默认关闭时仍然能被查到、被调用）。
+_RUN_POWERSHELL_TOOL = ToolDef(
+    name="run_powershell",
+    description=(
+        "以当前用户权限执行一条 PowerShell 命令，用来查现有工具没有覆盖的证据。"
+        "只在只读工具都查不到时才用，不要用它做已经有对应工具的事。\n"
+        "约束：不会提权（需要管理员权限的修复请走 run_action 的白名单动作）；"
+        "格式化磁盘、递归删除系统目录、关闭防护这类命令会被直接拒绝；"
+        "每次调用都会把完整命令显示给用户，用户输入 CONFIRM 后才执行。"
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "command": {
+                "type": "string",
+                "description": "单条 PowerShell 命令，例如 Get-Service Spooler | Select-Object Name,Status",
+            },
+            "timeout": {
+                "type": "integer",
+                "description": "超时秒数，默认 60，上限 300",
+            },
+        },
+        "required": ["command"],
+    },
+    readonly=False,
+    risk="high",
+    handler=_run_powershell,
+    timeout=320.0,
+)
+
 
 ALL_TOOLS: List[ToolDef] = READONLY_TOOLS + MUTATING_TOOLS
 TOOL_INDEX: Dict[str, ToolDef] = {tool.name: tool for tool in ALL_TOOLS}
 
 
+def _shell_tools() -> List[ToolDef]:
+    """命令直执工具。默认关闭，配置项 shell_exec.enabled 打开后才注册。"""
+    try:
+        from core import shell_exec
+    except Exception:
+        return []
+    return [_RUN_POWERSHELL_TOOL] if shell_exec.enabled() else []
+
+
+def all_tools() -> List[ToolDef]:
+    """当前会话可用的工具全集：基础工具 + 按配置启用的命令直执。"""
+    return ALL_TOOLS + _shell_tools()
+
+
+def _tool_index() -> Dict[str, ToolDef]:
+    """按工具名查定义，含按配置启用的命令直执工具。
+
+    TOOL_INDEX 是静态的（测试与其它模块直接用它），命令直执要按配置开关，
+    所以这里在它之上叠加一层。
+    """
+    index = dict(TOOL_INDEX)
+    for tool in _shell_tools():
+        index[tool.name] = tool
+    return index
+
+
 def tools_schema(filter_mutating: bool = True) -> List[Dict[str, Any]]:
     """生成 OpenAI function calling 格式的 tools 列表。"""
     out: List[Dict[str, Any]] = []
-    for tool in ALL_TOOLS:
+    for tool in all_tools():
         if not filter_mutating and not tool.readonly:
             continue
         description = tool.description
@@ -1629,13 +1700,20 @@ def tools_schema(filter_mutating: bool = True) -> List[Dict[str, Any]]:
 
 @dataclass
 class ConfirmRequest:
-    """变更工具确认请求，UI 收到后弹确认框。"""
+    """变更工具确认请求，UI 收到后弹确认框。
+
+    action_id / command_summary 让弹窗能显示"实际将执行什么"，而不只是
+    一句描述——描述由模型生成的参数决定，可能与实际动作对不上。
+    """
 
     tool_name: str
     tool_desc: str
     args: Dict[str, Any]
     risk: str
     requires_typed_confirm: bool
+    action_id: str = ""
+    command_summary: str = ""
+    reversible: Optional[bool] = None
 
 
 class AgentUIProtocol:
@@ -1660,6 +1738,11 @@ SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务打印机、电�
 3. 一次一个工具，最多 14 步。用户说只看不改时只用只读工具。
 4. 变更走 run_action（optim_ 免确认，其余弹确认），或 relocate_user_folders、system_cleanup_apply、uninstall_app、monitor_set_brightness。这些都会弹确认。不给注册表键值、DLL 替换和命令行。
 5. 身份只说「打印机排障 Agent 的桌面运维智能体」。
+
+工具够不着的怎么办（重要）：
+- 工具只管本机能查能改的事。用户问的要是和本机无关（天气、常识、写文档、翻译、算数、闲聊），直接用你自己的知识回答，不要说"超出工具范围""没法联网"。
+- 拿不准本机状态时先调工具查，工具查不到的再用常识推断，并说明是推断。
+- 确实需要联网才知道的实时信息（今天的天气、实时股价），直接说"这个要联网查"，顺带给个能查的途径。不要因为没有工具就不答。
 
 用户在对话里说事，你调用工具办。对得上就先 load_skill，正文优先。
 
@@ -1686,7 +1769,18 @@ SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务打印机、电�
 
 def _system_prompt() -> str:
     from core.skill_desk import index_text
-    return SYSTEM_PROMPT.format(skill_index=index_text() or "（当前没有技能文件）")
+    base = SYSTEM_PROMPT.format(skill_index=index_text() or "（当前没有技能文件）")
+    # 模型不知道"今天"是哪天，问到日期、农历、星期几时会凭空编一个。
+    # 实时信息（天气、股价）它确实拿不到，但日期是程序能给的。
+    try:
+        import datetime
+        now = datetime.datetime.now()
+        week = "一二三四五六日"[now.weekday()]
+        base += "\n当前日期：{} 年 {} 月 {} 日，星期{}。涉及日期、星期、农历换算时以此为准。".format(
+            now.year, now.month, now.day, week)
+    except Exception:
+        pass
+    return base
 
 # ==========================================================================
 # 五、ReAct 主循环
@@ -1707,12 +1801,75 @@ class Agent:
         # 单轮只读工具结果缓存：同轮内相同调用直接复用，避免重复扫描；
         # 任一变更动作执行后清空，保证后续读到的是最新状态。
         self._turn_cache: Dict[str, str] = {}
+        # 云端模式下的出网脱敏器。本地 Ollama 不出机器，不需要。
+        # 注入规则：工具结果发给模型前掩码，界面事件仍用原文；
+        # 模型回传的工具参数先还原成真值再执行。
+        self._redactor = None
+        try:
+            from core.redactor import make as _make_redactor
+            self._redactor = _make_redactor(
+                str((getattr(engine, "config", None) or {}).get("mode") or ""))
+        except Exception:
+            self._redactor = None
+
+    # ---------------------------------------------------------------- 脱敏
+    def _to_model(self, text: str) -> str:
+        """把一段文本脱敏。脱敏失败时宁可退回原文，也不能中断排障。"""
+        if self._redactor is None:
+            return text
+        try:
+            return self._redactor.mask(text)
+        except Exception:
+            return text
+
+    def _messages_for_model(self) -> List[Dict[str, Any]]:
+        """返回发给模型的消息副本，内容全部脱敏。
+
+        历史消息按原文存（界面和还原都依赖原文），只在出网这一刻统一脱敏。
+        这样做的关键是：工具结果里学到的新名字，会把此前历史里出现的
+        同一个名字一并脱掉——按追加时脱敏做不到这一点，用户第一句话里
+        贴的打印机名就永远漏出去。
+        """
+        if self._redactor is None:
+            return self.messages
+        out: List[Dict[str, Any]] = []
+        for message in self.messages:
+            item = dict(message)
+            content = item.get("content")
+            if isinstance(content, str) and content:
+                item["content"] = self._to_model(content)
+            out.append(item)
+        return out
+
+    def _from_model(self, args: Any) -> Any:
+        """把模型回传参数里的占位符还原成真值。"""
+        if self._redactor is None:
+            return args
+        try:
+            return self._redactor.unmask_args(args)
+        except Exception:
+            return args
+
+    def _learn_sensitive(self, result: Any) -> None:
+        """从工具结果里收集本机标识，供后续文本脱敏使用。"""
+        if self._redactor is None:
+            return
+        try:
+            self._redactor.register_from_result(result)
+        except Exception:
+            pass
 
     # ---------------------------------------------------------------- 会话
     def reset(self) -> None:
         self.messages = [{"role": "system", "content": _system_prompt()}]
         self.step_count = 0
         self._aborted = False
+        # 占位符映射跟着会话走：换了会话后旧的 PRINTER_1 不应再指向旧打印机。
+        if self._redactor is not None:
+            try:
+                self._redactor.reset()
+            except Exception:
+                pass
 
     def abort(self) -> None:
         self._aborted = True
@@ -1765,6 +1922,15 @@ class Agent:
             self._emit({"type": "done", "steps": 0})
             return self._events
 
+        # 按原文存：脱敏统一在出网那一刻做，这样后面学到的名字能把
+        # 这句话里的同一个名字一并脱掉。
+        # 但要先从这句话里提取标识——否则第一轮发给模型时它还没被学到，
+        # 用户贴的打印机名/主机名就漏出去了。
+        if self._redactor is not None:
+            try:
+                self._redactor.register_from_text(text)
+            except Exception:
+                pass
         self.messages.append({"role": "user", "content": text})
         self._emit({"type": "message", "role": "user", "content": text})
 
@@ -1777,7 +1943,7 @@ class Agent:
             self._emit({"type": "thinking",
                         "content": "第 {} 步：正在分析并选择工具".format(self.step_count)})
             try:
-                raw = self.engine.chat(messages=self.messages, tools=schemas)
+                raw = self.engine.chat(messages=self._messages_for_model(), tools=schemas)
             except Exception as exc:
                 self._emit({"type": "error", "content": "模型调用失败：{}".format(exc)})
                 break
@@ -1794,7 +1960,9 @@ class Agent:
                 self.messages.append(assistant)
 
             if content:
-                self._emit({"type": "message", "role": "assistant", "content": content})
+                # 模型回复里可能回引占位符，展示给用户时还原成真名
+                self._emit({"type": "message", "role": "assistant",
+                            "content": self._from_model(content)})
 
             if not tool_calls:
                 if content:
@@ -1862,11 +2030,13 @@ class Agent:
             args = {}
         if not isinstance(args, dict):
             args = {}
+        # 模型看到的是占位符，回传的参数必须还原成真值，否则工具会拿到 PRINTER_1
+        args = self._from_model(args)
 
-        tool = TOOL_INDEX.get(name)
+        tool = _tool_index().get(name)
         if tool is None:
             return "未知工具 `{}`。可用工具：{}".format(
-                name, ", ".join(sorted(TOOL_INDEX.keys())))
+                name, ", ".join(sorted(_tool_index().keys())))
 
         # 只读工具：同轮内相同调用直接复用结果，避免模型重复扫描浪费步骤
         cache_key = ""
@@ -1958,6 +2128,9 @@ class Agent:
             return "工具 `{}` 执行异常：{}".format(name, exc)
 
         formatted = self._format_tool_result(name, result)
+        # 先从结构化结果里收集本机标识，再脱敏文本：
+        # 只有登记过的名字才会被替换，避免把状态、驱动型号误伤。
+        self._learn_sensitive(result)
         if tool.readonly and cache_key:
             self._turn_cache[cache_key] = formatted
         elif not tool.readonly:
@@ -2015,16 +2188,42 @@ class Agent:
 
     def _request_user_confirm(self, tool: ToolDef, args: Dict[str, Any],
                               risk: str, detail: str) -> bool:
+        action_id, summary, reversible = self._action_disclosure(tool, args)
         request = ConfirmRequest(
             tool_name=tool.name,
             tool_desc=detail,
             args=args,
             risk=risk,
             requires_typed_confirm=(risk == "high"),
+            action_id=action_id,
+            command_summary=summary,
+            reversible=reversible,
         )
         if self.ui is None:
             return False
         return bool(self.ui.confirm_tool_call(request))
+
+    @staticmethod
+    def _action_disclosure(tool: ToolDef, args: Dict[str, Any]) -> tuple:
+        """取出实际将执行的动作 ID 与命令摘要，供确认弹窗展示。
+
+        确认弹窗不能只显示描述：描述来自模型给出的参数，模型被诱导时
+        "映射共享打印机"的描述和实际执行的命令可能完全对不上。
+        这里取的是白名单注册表里的真实动作，不经过模型。
+        """
+        if tool.name == "run_powershell":
+            # 命令直执没有"注册表"可查——要执行的就是参数里的这条。
+            # 原样透出全文，让用户在弹窗里逐字看到将要执行什么。
+            command = str(args.get("command") or "")
+            return ("run_powershell", command[:2000], False)
+        if tool.name != "run_action":
+            return "", "", None
+        action_id = str(args.get("action_id") or "").strip()
+        info = _action_info(action_id)
+        if not info:
+            return action_id, "", None
+        command = str(info.get("command") or "")
+        return (action_id, command[:400], info.get("reversible"))
 
     # ---------------------------------------------------------------- 结果格式化
     @staticmethod

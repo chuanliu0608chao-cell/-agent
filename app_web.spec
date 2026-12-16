@@ -6,6 +6,11 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 datas = [('frontend/dist', 'frontend/dist')]
 # NAPS2 扫描工具离线安装包（MSI + OCR 词库），随包分发供首次安装使用
 datas += [('naps2', 'naps2')]
+# 预置配置（模型 key + 超级管理员口令哈希），由 tools/make_provision.py 生成。
+# 不存在就不打包：此时程序按普通模式运行，对方照常自己填 key。
+# 运行期只认打进包里的这份（exe 同级的 provision.json 不读，见 core/provision.py）。
+if os.path.isfile('provision.json'):
+    datas += [('provision.json', '.')]
 # web_api/bridge.py 是加载层，实现取自编译产物（改名避免与加载层自身编译产物同名覆盖）；
 # 必须一并打包，否则运行期找不到。
 datas += [('web_api/_bridge_impl.pyc', 'web_api')]

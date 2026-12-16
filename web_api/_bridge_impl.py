@@ -1223,6 +1223,7 @@ class Bridge:
     def _agent_confirm_tool(self, request: Any) -> bool:
         """Agent 线程调用：推送确认请求并等待前端决定。超时视为取消。"""
         request_id = uuid.uuid4().hex
+        reversible = getattr(request, "reversible", None)
         event = {
             "type": "confirm_request",
             "id": request_id,
@@ -1231,6 +1232,11 @@ class Bridge:
             "args": _json_safe(getattr(request, "args", {}) or {}),
             "risk": str(getattr(request, "risk", "medium") or "medium"),
             "requires_typed_confirm": bool(getattr(request, "requires_typed_confirm", False)),
+            # 实际将执行的动作与命令摘要：取自白名单注册表，不经过模型，
+            # 让用户看得见"点下去到底跑什么"，而不是只信一句描述。
+            "action_id": str(getattr(request, "action_id", "") or ""),
+            "command_summary": str(getattr(request, "command_summary", "") or ""),
+            "reversible": bool(reversible) if isinstance(reversible, bool) else None,
         }
         waiter = threading.Event()
         with self._agent_lock:

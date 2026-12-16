@@ -172,6 +172,37 @@ def test_system_prompt_stays_compact():
     assert len(SYSTEM_PROMPT) < 1880
 
 
+def test_system_prompt_allows_general_knowledge_fallback():
+    """工具够不着时必须允许模型用自身知识回答。
+
+    缺了这条，模型会把"没有对应工具"当成"不能回答"，对天气、常识这类
+    和本机无关的问题直接拒答——用户看到的就是"模型本身的能力用不了"。
+    精简提示词时别把这一段删掉。
+    """
+    from ai.agent import SYSTEM_PROMPT
+
+    assert "超出工具范围" in SYSTEM_PROMPT, "明确禁止以'超出工具范围'为由拒答"
+    assert "自己的知识" in SYSTEM_PROMPT, "明确允许用模型自身知识回答"
+    # 但本机状态仍然必须先查工具，不许编造
+    assert "本机状态先调只读工具" in SYSTEM_PROMPT
+
+
+def test_live_prompt_carries_current_date():
+    """实时提示词必须带上今天的日期，否则模型会凭空编一个。
+
+    实测：不注入日期时，问"今天是农历几号"它答 2025 年 6 月 20 日
+    （实际 2026-12-16）。日期是程序能给的真值，不该让模型猜。
+    """
+    import datetime
+
+    from ai.agent import _system_prompt
+
+    live = _system_prompt()
+    now = datetime.datetime.now()
+    assert "当前日期" in live
+    assert "{} 年 {} 月 {} 日".format(now.year, now.month, now.day) in live
+
+
 def test_fallback_tool_result_is_compact_json():
     agent = Agent(engine=None)
     text = agent._format_tool_result("unknown_tool", {"a": 1, "b": [1, 2, 3]})

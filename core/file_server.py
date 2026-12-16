@@ -15,6 +15,7 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -526,8 +527,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError("没有收到文件内容")
             name = _safe_upload_name(filename)
             target = _unique_target(folder, name)
-            with open(target, "wb") as handle:
-                handle.write(data)
+            _write_atomic(target, data)
             self.app.uploads += 1
             logger.info("文件上传成功: %s（%d 字节）", target, len(data))
             here = clean_rel(rel)
@@ -550,6 +550,25 @@ class _Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
             except Exception:
                 pass
+
+
+def _write_atomic(target: Path, data: bytes) -> None:
+    """先写临时文件再原子改名，避免上传中途断开留下半截文件。
+
+    写到一半失败时把临时文件清掉，目标目录里不会出现残缺文件。
+    """
+    tmp = target.with_name(target.name + ".part")
+    try:
+        with open(tmp, "wb") as handle:
+            handle.write(data)
+        os.replace(str(tmp), str(target))
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        raise
 
 
 def _multipart_file(body: bytes, content_type: str) -> Tuple[str, bytes]:
@@ -586,11 +605,24 @@ _server: Optional[FileServer] = None
 
 def start_server(port: int = DEFAULT_PORT, token: str = "", root: str = "",
                  allow_upload: bool = False) -> Dict[str, Any]:
+    """启动文件服务器。未给 token 时自动生成一个。
+
+    服务监听 0.0.0.0，不给 token 等于把整个共享目录对局域网匿名开放，
+    所以这里不再接受"空 token"这个默认值：调用方没传就现生成一个，
+    并在返回结果里带上，供界面展示给用户。
+    """
     global _server
     if _server is not None and _server.running:
         _server.stop()
+    generated = not str(token or "").strip()
+    if generated:
+        token = secrets.token_urlsafe(16)
     _server = FileServer(port, token, root or get_root(), allow_upload)
-    return _server.start()
+    result = _server.start()
+    if result.get("ok") and generated:
+        result["token"] = token
+        result["token_generated"] = True
+    return result
 
 
 def stop_server() -> Dict[str, Any]:

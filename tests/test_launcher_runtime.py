@@ -144,9 +144,9 @@ def test_install_program_can_copy_webview2_runtime(tmp_path):
 
 def test_install_block_reason_rejects_legacy_windows(monkeypatch):
     import webview2_check
-    monkeypatch.setattr(webview2_check, "_legacy_windows", lambda: True)
+    monkeypatch.setattr(webview2_check, "_is_pre_win10", lambda: True)
     assert launcher.install_block_reason() == launcher._WIN7_BLOCK
-    monkeypatch.setattr(webview2_check, "_legacy_windows", lambda: False)
+    monkeypatch.setattr(webview2_check, "_is_pre_win10", lambda: False)
     assert launcher.install_block_reason() == ""
 
 
