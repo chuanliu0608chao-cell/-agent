@@ -11,6 +11,7 @@
 - 只监听 127.0.0.1；
 - 每次请求必须带 X-Bridge-Token；
 - 只允许调用 Bridge 的公开方法（下划线开头一律拒绝）；
+- 返回明文凭据的接口一律拒绝（见 DENIED_METHODS）；
 - 单次请求体上限 16 MB，避免误传大文件。
 """
 from __future__ import annotations
@@ -32,6 +33,16 @@ os.chdir(str(ROOT))
 from web_api.bridge import Bridge  # noqa: E402
 
 MAX_BODY = 16 * 1024 * 1024
+
+# 返回明文秘密的接口，不开放给外部壳。
+# Bridge 有 200+ 个公开方法，逐个白名单会不断漏项、且会把 Electron 壳打断，
+# 所以只针对"返回值里带明文凭据"这一类做拒绝。
+# 这些接口在 pywebview 应用内仍可正常调用（用户点"显示"才回显），
+# 差别在于：RPC 面的调用方是任意拿到 token 的本地进程，无法对应一次用户点击。
+DENIED_METHODS = frozenset({
+    "reveal_ai_key",       # 返回明文 AI API Key
+    "toolbox_wifi_key",    # 返回已保存 WiFi 的明文密码
+})
 
 BRIDGE: Bridge
 TOKEN = ""
@@ -106,6 +117,9 @@ class Handler(BaseHTTPRequestHandler):
             args = [args]
         if not method or method.startswith("_") or not method.replace("_", "").isalnum():
             self._send(400, {"ok": False, "error": "invalid method"})
+            return
+        if method in DENIED_METHODS:
+            self._send(403, {"ok": False, "error": "该接口不开放给外部壳：{}".format(method)})
             return
         fn = getattr(BRIDGE, method, None)
         if not callable(fn):

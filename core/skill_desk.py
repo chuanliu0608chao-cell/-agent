@@ -122,19 +122,29 @@ def load_skill(name: str = "", query: str = "") -> Dict[str, Any]:
                 "ids": [row["id"] for row in items],
             }
     elif text:
+        # 打分：命中的触发词越长越具体，权重越高。
+        # 平局按"最长命中词"决胜，再平才按 id 字母序——不能只靠字母序，
+        # 否则技能一多，通用触发词（比如"在哪"）就会稳定抢走更具体的技能
+        # （"柯美的固件在哪" 原本该进 office-equipment，却进了 find-files-and-data）。
         best = None
-        best_score = 0
+        best_rank = (0, 0)
         for row in items:
             score = 0
+            longest = 0
             for trigger in row["triggers"]:
                 token = trigger.lower()
                 if token and token in text:
                     score += max(1, len(token))
+                    longest = max(longest, len(token))
             if row["id"] in text:
                 score += 2
-            if score > best_score:
+            if score <= 0:
+                continue
+            rank = (score, longest)
+            if (best is None or rank > best_rank
+                    or (rank == best_rank and row["id"] < best["id"])):
                 best = row
-                best_score = score
+                best_rank = rank
         chosen = best
     if chosen is None:
         return {

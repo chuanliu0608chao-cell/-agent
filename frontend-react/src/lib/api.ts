@@ -302,19 +302,43 @@ export interface AiConfig {
 }
 
 export function getAiConfig() {
-  return call<{ ok: boolean; config: AiConfig; error?: string }>('get_ai_config')
+  return call<{ ok: boolean; config: AiConfig; error?: string; locked?: boolean }>('get_ai_config')
 }
 
 export function saveAiConfig(data: unknown) {
-  return call<{ ok: boolean; error?: string }>('save_ai_config', data)
+  return call<{ ok: boolean; error?: string; locked?: boolean }>('save_ai_config', data)
 }
 
 export function testAiConnection(data: unknown) {
-  return call<{ ok: boolean; message: string; error?: string }>('test_ai_connection', data)
+  return call<{ ok: boolean; message: string; error?: string; locked?: boolean }>('test_ai_connection', data)
 }
 
 export function revealAiKey() {
-  return call<{ ok: boolean; api_key?: string; error?: string }>('reveal_ai_key')
+  return call<{ ok: boolean; api_key?: string; error?: string; locked?: boolean }>('reveal_ai_key')
+}
+
+/** 预置状态：分发版是否内置了模型配置，以及模型配置是否需要超级管理员解锁。 */
+export interface ProvisionStatus {
+  ok: boolean
+  enabled: boolean
+  has_key: boolean
+  admin: boolean
+  locked: boolean
+  mode?: string
+  base_url?: string
+  model?: string
+}
+
+export function provisionStatus() {
+  return call<ProvisionStatus>('provision_status')
+}
+
+export function adminUnlock(passphrase: string) {
+  return call<{ ok: boolean; error?: string; retry_after?: number }>('admin_unlock', passphrase)
+}
+
+export function adminLock() {
+  return call<{ ok: boolean }>('admin_lock')
 }
 
 // ------------------------------------------------------------------ 淇涓庡揩鐓?// 修复与快照
@@ -2566,6 +2590,10 @@ export interface AgentEvent {
   approved?: boolean
   reason?: string
   requires_typed_confirm?: boolean
+  // 实际将执行的动作与命令摘要（取自白名单注册表，不经过模型）
+  action_id?: string
+  command_summary?: string
+  reversible?: boolean | null
   steps?: number
 }
 

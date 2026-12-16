@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Bot, Check, Eye, EyeOff, Info, ShieldCheck, Sun, Moon, RefreshCw } from 'lucide-react'
+import { Bot, Check, Eye, EyeOff, Info, Lock, ShieldCheck, Sun, Moon, RefreshCw } from 'lucide-react'
 import * as api from '../lib/api'
+import { invalidateAll } from '../lib/bridge'
 import { cn, msg } from '../lib/utils'
 import { useAppStore } from '../store/app'
 import { Button, Card, Chip, ErrorNote, Field, Input, SectionHead, Select, Spinner } from '../components/ui'
@@ -37,6 +38,10 @@ export function SettingsView() {
   const [updateUrl, setUpdateUrl] = useState('')
   const [updateInfo, setUpdateInfo] = useState<api.UpdateCheckResult | null>(null)
   const [updating, setUpdating] = useState(false)
+  // 分发版：模型配置由预置决定，未解锁时不渲染表单
+  const [prov, setProv] = useState<api.ProvisionStatus | null>(null)
+  const [passphrase, setPassphrase] = useState('')
+  const [unlocking, setUnlocking] = useState(false)
 
   // 从概览/对话页的「去配置」跳进来时，直接滚到 AI 配置区
   useEffect(() => {
@@ -50,14 +55,19 @@ export function SettingsView() {
   useEffect(() => {
     async function boot() {
       try {
-        const [cfg, info, auditRes, boot, updateCfg] = await Promise.all([
-          api.getAiConfig(),
+        const [status, info, auditRes, boot, updateCfg] = await Promise.all([
+          api.provisionStatus().catch(() => null),
           api.systemInfo(),
           api.elevationAudit(20),
           api.getBootstrap(),
           api.getUpdateConfig(),
         ])
-        if (cfg.ok) setAi(cfg.config)
+        const locked = Boolean(status?.enabled && status?.admin && status?.locked)
+        if (status) setProv(status)
+        if (!locked) {
+          const cfg = await api.getAiConfig().catch(() => null)
+          if (cfg?.ok) setAi(cfg.config)
+        }
         if (info.ok) setSys(info)
         if (auditRes.ok) setAudit(auditRes.items || [])
         if (boot.ok) setRole(boot.app?.role || 'unknown')
@@ -73,6 +83,37 @@ export function SettingsView() {
     setToast(text)
     setTimeout(() => setToast(''), 3200)
   }
+
+  async function unlock() {
+    setUnlocking(true)
+    setError('')
+    try {
+      const res = await api.adminUnlock(passphrase)
+      if (!res.ok) throw new Error(res.error || '口令不正确')
+      setPassphrase('')
+      // 缓存里可能还留着锁定态的 get_ai_config
+      invalidateAll()
+      const [status, cfg] = await Promise.all([api.provisionStatus(), api.getAiConfig()])
+      if (status.ok) setProv(status)
+      if (cfg.ok) setAi(cfg.config)
+      flash('已解锁，模型配置现在可见')
+    } catch (err) {
+      setError(msg(err))
+    } finally {
+      setUnlocking(false)
+    }
+  }
+
+  async function relock() {
+    await api.adminLock().catch(() => null)
+    invalidateAll()
+    setShowKey(false)
+    const status = await api.provisionStatus().catch(() => null)
+    if (status?.ok) setProv(status)
+    flash('已重新锁定')
+  }
+
+  const aiLocked = Boolean(prov?.enabled && prov?.admin && prov?.locked)
 
   async function saveAi() {
     setBusy('ai')
@@ -149,12 +190,51 @@ export function SettingsView() {
         {error ? <ErrorNote>{error}</ErrorNote> : null}
         {toast ? <div className="rounded-lg bg-accent-soft px-3 py-2 text-xs text-accent">{toast}</div> : null}
 
+        {aiLocked ? (
+          <Card className="p-5" id="ai-config">
+            <SectionHead
+              title="AI 引擎"
+              desc="模型已随程序配置好，无需填写。模型配置由超级管理员维护。"
+              extra={<Lock size={16} className="text-muted" />}
+            />
+            <div className="mt-4 rounded-lg border border-dashed border-line px-4 py-5">
+              <div className="flex items-center gap-2 text-xs text-ink">
+                <Lock size={14} className="shrink-0 text-muted" />
+                <span>模型配置已隐藏。{prov?.has_key ? 'AI 引擎可直接使用。' : ''}</span>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Input
+                  className="max-w-[240px]"
+                  type="password"
+                  value={passphrase}
+                  onChange={(event) => setPassphrase(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && passphrase) unlock()
+                  }}
+                  placeholder="超级管理员口令"
+                  autoComplete="off"
+                />
+                <Button size="sm" variant="secondary" onClick={unlock} disabled={unlocking || !passphrase}>
+                  {unlocking ? <Spinner className="h-3 w-3" /> : null} 解锁
+                </Button>
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                解锁仅在本次运行期间有效，关闭程序后需要重新解锁。
+              </p>
+            </div>
+          </Card>
+        ) : (
         <Card className="p-5" id="ai-config">
           <SectionHead
             title="AI 引擎"
-            desc="本地 Ollama 与云端 API 共用同一套提示词和工具；API Key 只保存在本机。"
+            desc="本地 Ollama 与云端 API 共用同一套提示词和工具。API Key 用 Windows DPAPI 加密后保存，仅当前 Windows 用户在这台电脑上可解；便携版换电脑后需要重新填写。"
             extra={
               <div className="flex gap-2">
+                {prov?.enabled && prov?.admin ? (
+                  <Button size="sm" variant="ghost" onClick={relock}>
+                    <Lock size={14} /> 锁定
+                  </Button>
+                ) : null}
                 <Button size="sm" variant="secondary" onClick={testAi} disabled={testing}>
                   {testing ? <Spinner className="h-3 w-3" /> : <RefreshCw size={14} />} 测试连接
                 </Button>
@@ -211,6 +291,7 @@ export function SettingsView() {
             本地 Ollama 只是把推理放在本机，仍需要 Ollama 服务在运行；它不等于禁用网络的离线模式。
           </p>
         </Card>
+        )}
 
         <div className="grid gap-4 md:grid-cols-2">
           <Card className="p-5">

@@ -590,6 +590,27 @@ export function AgentView() {
             <span className="font-mono text-xs text-accent">{pending?.tool}</span>
             <RiskChip risk={pending?.risk} />
           </div>
+          {pending?.action_id ? (
+            <div className="rounded-xl border border-line bg-bg px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-muted">实际执行的动作</span>
+                <span className="font-mono text-xs text-ink">{pending.action_id}</span>
+                {pending.reversible === true ? (
+                  <span className="rounded bg-ok/10 px-1.5 py-0.5 text-[10px] text-ok">可回滚</span>
+                ) : pending.reversible === false ? (
+                  <span className="rounded bg-bad/10 px-1.5 py-0.5 text-[10px] text-bad">不可回滚</span>
+                ) : null}
+              </div>
+              {pending.command_summary ? (
+                <>
+                  <p className="mt-2 text-[11px] text-muted">该动作实际运行的命令</p>
+                  <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-ink">
+                    {pending.command_summary}
+                  </pre>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <pre className="max-h-56 overflow-auto rounded-xl border border-line bg-bg p-3 font-mono text-[11px] leading-relaxed text-ink">
             {formatArgs(pending?.args)}
           </pre>

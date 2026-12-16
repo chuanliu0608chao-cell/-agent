@@ -1,0 +1,21 @@
+# 测试依赖锁定：与 build.ps1 的 C:\Python312 保持一致。
+# 生成方式：pip freeze | grep -E "^(Pillow|pywin32|openpyxl|pypdf|pdfplumber|qrcode|pywebview|pytest|pytest-cov)==" > requirements.lock.txt
+# requirements.txt 保留 >= 范围用于开发；打包发版前按这份锁文件装，保证每次构建的依赖一致。
+#
+# 注意：Pillow 13 / pypdf 7 已在 requirements.txt 的 >= 范围内实测通过（911 个用例）。
+# 升版本后请重跑全量测试再更新这里。
+
+# 打印工作台可选依赖
+Pillow==13.0.0
+pywin32==312
+openpyxl==3.1.5
+pypdf==7.1.0
+pdfplumber==0.11.10
+qrcode==8.2
+
+# Web 前端运行必需
+pywebview==6.2.1
+
+# 开发 / 测试
+pytest==9.2.0
+pytest-cov==7.1.0

@@ -369,8 +369,8 @@ def install_dir() -> Path:
 
 def install_block_reason() -> str:
     """Win7/8 直接拒绝。WebView2 159 和这份 Python 3.12 程序都跑不起来。"""
-    from webview2_check import _legacy_windows
-    if _legacy_windows():
+    from webview2_check import _is_pre_win10
+    if _is_pre_win10():
         return _WIN7_BLOCK
     return ""
 
