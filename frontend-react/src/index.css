@@ -267,6 +267,33 @@ button {
   }
 }
 
+/* 快捷指令：两份并排，滚过一半就接上，悬停时停住方便点 */
+.quick-rail {
+  overflow: hidden;
+}
+.quick-rail-track {
+  display: flex;
+  width: max-content;
+  gap: 8px;
+  animation: quick-rail 42s linear infinite;
+}
+.quick-rail:hover .quick-rail-track,
+.quick-rail:focus-within .quick-rail-track {
+  animation-play-state: paused;
+}
+@keyframes quick-rail {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quick-rail {
+    overflow-x: auto;
+  }
+  .quick-rail-track {
+    animation: none;
+  }
+}
+
 .thinking-dot {
   width: 6px;
   height: 6px;

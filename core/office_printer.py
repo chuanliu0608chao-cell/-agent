@@ -40,15 +40,42 @@ def _service_state(name: str) -> Dict[str, Any]:
 
 
 def share_status() -> Dict[str, Any]:
-    """共享打印要先看的三个服务，以及对应的修复动作。"""
+    """三个服务，加上已经写好的共享评估和只读结论。不改策略，不改纸张。"""
+    from core.share_desk import build_share_view, read_share_extras, render_share
+
     services = [_service_state(name) for name in ("Spooler", "LanmanServer", "LanmanWorkstation")]
     down = [row["name"] for row in services if not row.get("running")]
+    data = None
+    wizard_error = ""
+    try:
+        from core.collectors import collect_all
+        data = collect_all(role="client")
+    except Exception as exc:
+        wizard_error = str(exc)
+    extras: Dict[str, Any] = {}
+    try:
+        extras = read_share_extras()
+    except Exception as exc:
+        if wizard_error:
+            wizard_error = wizard_error + "；" + str(exc)
+        else:
+            wizard_error = str(exc)
+    tools: List[Dict[str, Any]] = []
+    try:
+        from core.external import recommended_tools
+        tools = recommended_tools()
+    except Exception:
+        tools = []
+    view = build_share_view(data, extras, tools)
     return {
         "ok": True,
         "services": services,
         "down": down,
         "actions": list(_SHARE_ACTIONS),
-        "note": "这是只读检查。修复用 run_action，动作 id 取上面的 actions，不要自创。",
+        "checks": view.get("checks") or [],
+        "external": view.get("external") or "",
+        "text": render_share(services, view, wizard_error),
+        "note": "这次只读。不改 Point and Print，不把 RPC 认证写成 0，不改纸张，不删除映射。",
     }
 
 

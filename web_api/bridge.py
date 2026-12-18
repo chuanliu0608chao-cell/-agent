@@ -12,13 +12,16 @@
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import subprocess
 import sys
 import threading
+import time
+import traceback
 from datetime import datetime
-from importlib.machinery import SourcelessFileLoader
+from importlib.machinery import SourceFileLoader, SourcelessFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from typing import Any, Dict, List
@@ -27,23 +30,58 @@ import config as app_config
 import version
 
 _HERE = Path(__file__).resolve().parent
-_IMPL_PATH = _HERE / "_bridge_impl.pyc"
+_IMPL_SRC = _HERE / "_bridge_impl.py"
+_IMPL_PYC = _HERE / "_bridge_impl.pyc"
 _IMPL_NAME = "web_api._bridge_impl"
 
-if not _IMPL_PATH.is_file():
-    raise ImportError("缺少 Bridge 实现文件：{}".format(_IMPL_PATH))
 
-_loader = SourcelessFileLoader(_IMPL_NAME, str(_IMPL_PATH))
-_spec = spec_from_loader(_IMPL_NAME, _loader)
-_module = module_from_spec(_spec)
-sys.modules[_IMPL_NAME] = _module
-try:
-    _loader.exec_module(_module)
-except BaseException:
-    sys.modules.pop(_IMPL_NAME, None)
-    raise
+def _load_impl():
+    """加载 Bridge 实现：**源码优先，失败回退字节码**。
 
+    为什么改：运行期原先只认 ``_bridge_impl.pyc``，而 .pyc 的 magic number
+    与 Python 小版本绑定——解释器一升级就 ``ImportError: bad magic number``，
+    程序直接起不来；而且核心业务逻辑被封在字节码里，不可读、不可断点、
+    不可 search。
+
+    为什么敢改：源码与字节码的方法集合经 ``tools/check_pyc_sync.py`` 校验为
+    0 分叉（源码 211 方法，完整覆盖字节码 187 个），且以源码加载跑全量测试
+    与字节码结果完全一致（1154 passed，失败项相同）。
+
+    为什么保留回退：这是现场运维工具，"起得来"优先于"代码整洁"。回退时
+    打 ERROR 日志，并把实际来源写进 ``IMPL_SOURCE``，由 ``system_info``
+    暴露给设置页——避免又出现「看起来正常、实际跑的是旧字节码」的老问题。
+    """
+    errors = []
+    if _IMPL_SRC.is_file():
+        try:
+            loader = SourceFileLoader(_IMPL_NAME, str(_IMPL_SRC))
+            spec = spec_from_loader(_IMPL_NAME, loader)
+            module = module_from_spec(spec)
+            sys.modules[_IMPL_NAME] = module
+            loader.exec_module(module)
+            return module, "source"
+        except BaseException as exc:  # noqa: BLE001 - 任何失败都要能回退
+            sys.modules.pop(_IMPL_NAME, None)
+            errors.append("源码加载失败: {}".format(exc))
+    if _IMPL_PYC.is_file():
+        try:
+            loader = SourcelessFileLoader(_IMPL_NAME, str(_IMPL_PYC))
+            spec = spec_from_loader(_IMPL_NAME, loader)
+            module = module_from_spec(spec)
+            sys.modules[_IMPL_NAME] = module
+            loader.exec_module(module)
+            return module, "bytecode"
+        except BaseException as exc:  # noqa: BLE001
+            sys.modules.pop(_IMPL_NAME, None)
+            errors.append("字节码加载失败: {}".format(exc))
+    raise ImportError("无法加载 Bridge 实现：{}".format("；".join(errors) or "缺少 _bridge_impl.py"))
+
+
+_module, IMPL_SOURCE = _load_impl()
 _BaseBridge = _module.Bridge
+if IMPL_SOURCE != "source":
+    # 回退到字节码属于异常路径：必须留下痕迹，不能静默。
+    sys.stderr.write("[bridge] WARNING: Bridge 实现回退到字节码（源码加载失败）\n")
 
 _SERVICE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _TARGET_NAME = re.compile(r"^[A-Za-z0-9.\-_]{1,253}$")
@@ -150,7 +188,7 @@ def _toolknit_probe() -> Dict[str, Any]:
 
 
 def _load_impl_source():
-    """单独加载 _bridge_impl.py，不替换已经挂上的字节码模块。"""
+    """单独加载 _bridge_impl.py，用于在回退到字节码时补齐差异方法。"""
     path = _HERE / "_bridge_impl.py"
     if not path.is_file():
         return None
@@ -175,7 +213,13 @@ def _load_impl_source():
 
 
 def _bind_bytecode_gaps(cls) -> None:
-    """挂上字节码没有、源码里已经写好的方法。保留 staticmethod 等描述符。"""
+    """把源码有、运行时基类没有的方法挂上去。
+
+    现在正常路径下基类就是源码（IMPL_SOURCE == "source"），本函数是空操作。
+    它只在**回退通道**下真正干活：源码加载失败退到 .pyc 时，字节码比源码少
+    25 个方法（智能体、新机向导等），不补就会 Function not found。
+    保留它，等于给回退通道留一条完整的退路。
+    """
     src = _load_impl_source()
     bridge = getattr(src, "Bridge", None) if src is not None else None
     if bridge is None:
@@ -236,6 +280,83 @@ class Bridge(_BaseBridge):
         data["nav"] = nav
         return data
 
+    # ------------------------------------------------------------ 前端错误上报
+    # 前端没有 ErrorBoundary 时，任何组件抛错都会导致整棵树卸载 = 白屏，
+    # 而且 windowed 模式下用户无法开控制台，日志里也不会有任何痕迹。
+    # 这两个方法让前端崩溃也能落到 app.log，并提供“打开日志目录”入口。
+
+    # 限流：组件持续崩溃时 unhandledrejection 可能每秒报一次，
+    # 不限制就会把 2MB × 5 份的日志瞬间刷满，把真正的线索冲掉。
+    _FE_LOG_WINDOW = 60.0
+    _FE_LOG_MAX_PER_WINDOW = 5
+
+    def log_frontend_error(self, data: Any = None) -> Dict[str, Any]:
+        """写入前端异常。参数可以是 dict 或 JSON 字符串。
+
+        永不抛异常、永不返回失败——它是前端崩掉时的最后一道记录，
+        自身出错会让错误界面二次爆炸。
+        """
+        try:
+            import json as _json
+            import time as _time
+            from app_log import get_logger
+
+            if isinstance(data, str):
+                try:
+                    data = _json.loads(data)
+                except Exception:
+                    data = {"message": data}
+            if not isinstance(data, dict):
+                data = {"message": str(data)}
+
+            message = str(data.get("message") or "")[:2000]
+            stack = str(data.get("stack") or "")[:8000]
+            component_stack = str(data.get("component_stack") or "")[:4000]
+            route = str(data.get("route") or "")[:200]
+            ua = str(data.get("ua") or "")[:300]
+            kind = str(data.get("kind") or "render")[:40]
+
+            # 限流：按 message 前 120 字符归并同类错误
+            now = _time.monotonic()
+            key = message[:120] or "(empty)"
+            buckets = getattr(self, "_fe_log_buckets", None)
+            if buckets is None:
+                buckets = {}
+                self._fe_log_buckets = buckets
+            stamp, count = buckets.get(key, (0.0, 0))
+            if now - stamp > self._FE_LOG_WINDOW:
+                stamp, count = now, 0
+            count += 1
+            buckets[key] = (stamp, count)
+            if count > self._FE_LOG_MAX_PER_WINDOW:
+                if count == self._FE_LOG_MAX_PER_WINDOW + 1:
+                    get_logger("frontend").warning(
+                        "前端错误已触发限流（同一信息 %ss 内超过 %s 次），后续相同错误不再写入：%s",
+                        int(self._FE_LOG_WINDOW), self._FE_LOG_MAX_PER_WINDOW, key)
+                return {"ok": True, "throttled": True}
+
+            get_logger("frontend").error(
+                "前端异常 kind=%s route=%s\nmessage: %s\nstack:\n%s\ncomponentStack:\n%s\nua: %s",
+                kind, route or "(无)", message, stack or "(无)",
+                component_stack or "(无)", ua or "(无)")
+            return {"ok": True}
+        except Exception:
+            # 想写日志却写不进去时只能沉默，不能把错误界面再弄崩
+            return {"ok": False}
+
+    def open_log_dir(self) -> Dict[str, Any]:
+        """打开日志目录（错误界面上的“打开日志目录”按钮）。"""
+        try:
+            from app_log import log_dir
+
+            target = log_dir()
+            if not target.is_dir():
+                return {"ok": False, "error": "日志目录不存在"}
+            os.startfile(str(target))
+            return {"ok": True, "path": str(target)}
+        except Exception as exc:
+            return {"ok": False, "error": "打开日志目录失败：{}".format(exc)}
+
     # ------------------------------------------------------------ 系统信息
     def system_info(self) -> Dict[str, Any]:
         """覆盖 pyc 里的同名方法（该实现必抛 NameError）。
@@ -276,6 +397,10 @@ class Bridge(_BaseBridge):
                 "ai_mode": str(ai.get("mode") or "offline"),
                 "role": str(cfg.get("role") or "unknown"),
                 "version": version.APP_VERSION,
+                # Bridge 实现来源：正常应为 "source"。出现 "bytecode" 说明源码
+                # 加载失败已回退，此时功能靠 _bind_bytecode_gaps 补齐，且行为可能是旧的。
+                # 设置页会把它显示出来，避免"看起来正常、实际跑的是旧实现"。
+                "bridge_impl": IMPL_SOURCE,
             }
         except Exception as exc:
             return {"ok": False, "error": "读取系统信息失败：{}".format(exc)}
@@ -1198,6 +1323,69 @@ class Bridge(_BaseBridge):
             return {"ok": False, "error": asset.get("error") or "资产采集失败", "csv": ""}
         return {"ok": True, "csv": export_assets_csv(asset.get("results") or [])}
 
+    # ------------------------------------------------------------ .pyc 落后于源码的两处覆盖
+    # 这两个方法字节码里已有实现，_bind_bytecode_gaps 不会覆盖它们，所以必须定义在本类里。
+    # 判定依据见 tools/check_pyc_sync.py 的输出。
+
+    def run_diagnosis(self, role: str = "unknown", target: str = "") -> Dict[str, Any]:
+        """补回字节码缺失的 root_causes 与 changes。
+
+        字节码版只返回 layers/steps/summary，没有根因排序，也没有与上次诊断的差异；
+        源码版和 ai/agent.py 的同名工具都有。补在这里而不是重编 .pyc：改动局限在
+        两个新增字段，不动那 187 个在跑的方法。
+
+        采集与判定仍由字节码完成，这里只读它落在 ``_last_data`` 上的结果。
+        """
+        result = super().run_diagnosis(role, target)
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result
+        if "root_causes" in result and "changes" in result:
+            return result  # 字节码将来重编后自动让路
+
+        data = getattr(self, "_last_data", None)
+        layers = list(getattr(data, "layers", None) or [])
+        try:
+            from core.analyzers import rank_root_causes
+            root_causes = rank_root_causes(layers)
+        except Exception:
+            root_causes = []
+
+        record = {
+            "timestamp": result.get("timestamp", ""),
+            "overall": result.get("overall", ""),
+            "counts": result.get("counts") or {},
+            "layers": [{"name": getattr(l, "name", ""), "verdict": getattr(l, "verdict", ""),
+                        "detail": getattr(l, "detail", "")} for l in layers],
+        }
+        try:
+            from core import diagnosis_history as _dh
+            changes = _dh.save_and_diff(record)
+        except Exception:
+            changes = []
+
+        result["root_causes"] = root_causes
+        result["changes"] = changes
+        return result
+
+    def get_theme(self) -> Dict[str, Any]:
+        """配置缺 ui.theme 时回落 DEFAULT_CONFIG 的 light，而不是字节码的 "midnight"。
+
+        字节码版回落 "midnight"，与 config.py 的 DEFAULT_CONFIG（light）和前端
+        store 的初值（light）都不一致，而前端只按 ``theme === 'dark'`` 切 .dark
+        class，"midnight" 渲染不出来。
+
+        刻意**不**照源码改成 ``DEFAULT_THEME = "dopamine"``：字节码的 set_theme
+        只认 ('midnight', 'graphite', 'light')，dopamine 会被判"未知主题"拒绝，
+        前端也渲染不了——照抄源码会造出一个新的坏值。显式存过的值一律原样返回。
+        """
+        cfg = app_config.load_config()
+        ui = cfg.get("ui") or {}
+        theme = ui.get("theme")
+        if not theme:
+            theme = (getattr(app_config, "DEFAULT_CONFIG", {}) or {}).get(
+                "ui", {}).get("theme", "light")
+        return {"ok": True, "theme": theme}
+
     # ------------------------------------------------------------ 预置与超级管理员
     # 这四个方法在字节码里已有实现，所以必须定义在本类（加载层）里才能覆盖：
     # _bind_bytecode_gaps 只补字节码缺失的方法，不会覆盖已有方法。
@@ -1276,6 +1464,74 @@ class Bridge(_BaseBridge):
                 cfg["provisioned"] = provision.enabled()
         return result
 
+    # ------------------------------------------------------------ AI 能力参数
+    # 这五个参数原先硬编码在 ai/engine.py（温度 0.3、超时 90s、重试 2 次）和
+    # ai/agent.py（无窗口上限、无降级）。这里单独开一个读写入口，不碰字节码
+    # 里的 save_ai_config（它只认 5 个固定字段，新字段会被静默丢掉）。
+    _TUNING_RULES = {
+        "temperature": (0.0, 1.5, float),
+        "context_messages": (4, 64, int),
+        "request_timeout": (10, 300, int),
+        "max_retries": (0, 5, int),
+    }
+
+    def get_ai_tuning(self) -> Dict[str, Any]:
+        """返回当前能力参数（已补齐默认值并做合法化）。"""
+        from config import DEFAULT_CONFIG
+
+        defaults = dict(((DEFAULT_CONFIG.get("ai") or {}).get("tuning") or {}))
+        cfg = app_config.load_config()
+        ai = cfg.get("ai") if isinstance(cfg.get("ai"), dict) else {}
+        tuning = ai.get("tuning") if isinstance(ai.get("tuning"), dict) else {}
+        out = dict(defaults)
+        for key in list(defaults) + ["fallback"]:
+            if key in tuning:
+                out[key] = tuning[key]
+        for key, (low, high, cast) in self._TUNING_RULES.items():
+            try:
+                value = cast(out.get(key))
+            except (TypeError, ValueError):
+                value = cast(defaults.get(key, 0))
+            out[key] = value if low <= value <= high else cast(defaults.get(key, 0))
+        if out.get("fallback") not in ("stop", "ollama"):
+            out["fallback"] = "stop"
+        return {"ok": True, "tuning": out}
+
+    def save_ai_tuning(self, data: Any = None) -> Dict[str, Any]:
+        """保存能力参数。只接受已知键，逐项校验范围，不合法则不落盘。"""
+        from core import provision
+
+        if not provision.unlocked():
+            return self._admin_denied()
+        payload = data if isinstance(data, dict) else {}
+        cfg = app_config.load_config()
+        ai = dict(cfg.get("ai") or {})
+        current = ai.get("tuning")
+        tuning = dict(current) if isinstance(current, dict) else {}
+        for key, (low, high, cast) in self._TUNING_RULES.items():
+            if key not in payload:
+                continue
+            try:
+                value = cast(payload.get(key))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "{} 不是合法数值".format(key)}
+            if not (low <= value <= high):
+                return {"ok": False,
+                        "error": "{} 需在 {}~{} 之间".format(key, low, high)}
+            tuning[key] = value if cast is int else round(float(value), 2)
+        if "fallback" in payload:
+            fallback = str(payload.get("fallback") or "").strip()
+            if fallback not in ("stop", "ollama"):
+                return {"ok": False, "error": "降级策略不合法"}
+            tuning["fallback"] = fallback
+        ai["tuning"] = tuning
+        cfg["ai"] = ai
+        try:
+            app_config.save_config(cfg)
+        except Exception as exc:
+            return {"ok": False, "error": "保存失败：{}".format(exc)}
+        return {"ok": True, "tuning": tuning}
+
     def save_ai_config(self, data: Any = None) -> Dict[str, Any]:
         from core import provision
         if not provision.unlocked():
@@ -1296,5 +1552,165 @@ class Bridge(_BaseBridge):
 
 
 _bind_bytecode_gaps(Bridge)
+
+
+# ==========================================================================
+# 六、异常可观测：Bridge 入口统一留痕
+# ==========================================================================
+#
+# 为什么需要：现场最常见的投诉是「点了没反应」。原因通常是 Bridge 方法里的异常
+# 被内层静默吃掉（全仓 90 余处 `except Exception: pass`），或一路抛到 pywebview
+# 后只在主线程 stderr 留一行 —— windowed 模式下 stderr 根本不可见。
+# 结果就是：用户看到的是无反应，日志里是一片空白。
+#
+# 这一层只做「记录」，不改返回值、不吞异常、不改变任何调用约定 —— 行为与
+# 包装前完全一致。兼容性要求在 `_instrument_bridge` 的注释里写明。
+
+# 参数值超过这个长度就不把内容写进日志（可能是个长 URL/base64，刷日志无意义）
+_ARG_MAX_LEN = 120
+
+# 键名包含这些片段就打码。宁可多打，不可漏打。
+_SECRET_KEY_HINTS = (
+    "api_key", "apikey", "key", "password", "passwd", "pwd",
+    "token", "secret", "credential", "admin_pw", "pw_hash",
+)
+
+# 值看起来像凭据就打码：常见密钥前缀 + 高熵长串
+_SECRET_VALUE_HINTS = ("sk-", "ghp_", "gho_", "github_pat_", "xox", "AKIA", "eyJ")
+
+# 不需要包装的方法：
+#   - log_frontend_error / open_log_dir 本身就是错误路径，再套一层会递归刷屏
+#   - agent_poll 是高频调用（轮询），包装只增加开销不增加信息（失败已由前端兜）
+_INSTRUMENT_SKIP = frozenset({
+    "log_frontend_error", "open_log_dir", "agent_poll",
+})
+
+# 同一方法 60 秒内最多记 5 条完整堆栈，超过只计数 —— 避免持续故障把日志刷满
+_FAIL_WINDOW = 60.0
+_FAIL_MAX_PER_WINDOW = 5
+_fail_buckets: Dict[str, tuple] = {}
+
+
+def _looks_secret(text: str) -> bool:
+    if not isinstance(text, str):
+        return False
+    if any(text.startswith(p) for p in _SECRET_VALUE_HINTS):
+        return True
+    # 无空格、无路径分隔的长串，按凭据处理（正常文件名/动作名不会这么长）
+    return len(text) >= 40 and " " not in text and "/" not in text and "\\" not in text
+
+
+def _mask(key: str, value: Any) -> str:
+    """把一个参数压成可安全写日志的短文本。"""
+    low = str(key or "").lower()
+    if any(h in low for h in _SECRET_KEY_HINTS):
+        return "***"
+    if value is None or isinstance(value, (bool, int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        if _looks_secret(value):
+            return "<str len={} 已掩码>".format(len(value))
+        if len(value) <= _ARG_MAX_LEN:
+            return repr(value)
+        return "<str len={}>".format(len(value))
+    if isinstance(value, (bytes, bytearray)):
+        return "<{} len={}>".format(type(value).__name__, len(value))
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return "<{} len={}>".format(type(value).__name__, len(value))
+    if isinstance(value, dict):
+        keys = list(value.keys())[:6]
+        return "<dict keys={}>".format(keys)
+    return "<{}>".format(type(value).__name__)
+
+
+def _summarize_args(args: tuple, kwargs: dict) -> str:
+    """参数摘要（已脱敏）。位置参数没有名字，只能按值判断。"""
+    parts: List[str] = []
+    for index, value in enumerate(args or ()):
+        parts.append(_mask("#%d" % index, value))
+    for key, value in (kwargs or {}).items():
+        parts.append("{}={}".format(key, _mask(key, value)))
+    return ", ".join(parts) if parts else "(无参数)"
+
+
+def _make_instrumented(name: str, fn: Any) -> Any:
+    """给单个方法套上「异常必留痕」的外壳。
+
+    三个硬要求：
+      1. 保留 __name__ / __doc__ —— pywebview 靠方法名映射到 JS 侧，改名就调不到；
+      2. 异常照旧往上抛 —— 只记录，不改变调用方看到的成败；
+      3. 包装后仍是普通函数 —— staticmethod/classmethod 不在这里处理（见调用方）。
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            # 在异常上下文里取堆栈：_record_failure 自己调 format_exc() 会拿到 None
+            _record_failure(name, args, kwargs, exc, traceback.format_exc())
+            raise
+
+    wrapper.__name__ = name
+    wrapper.__qualname__ = name
+    return wrapper
+
+
+def _record_failure(name: str, args: tuple, kwargs: dict, exc: BaseException,
+                    stack: str = "") -> None:
+    """写一条 Bridge 失败日志（带限流）。自身出错不得影响主流程。"""
+    try:
+        from app_log import get_logger
+
+        bucket = _fail_buckets.get(name, (0.0, 0))
+        now = time.monotonic()
+        stamp, count = bucket
+        if now - stamp > _FAIL_WINDOW:
+            stamp, count = now, 0
+        count += 1
+        _fail_buckets[name] = (stamp, count)
+
+        if count > _FAIL_MAX_PER_WINDOW:
+            if count == _FAIL_MAX_PER_WINDOW + 1:
+                get_logger("bridge").warning(
+                    "Bridge.%s 持续失败（%ss 内超过 %s 次），后续相同方法不再记录堆栈：%s",
+                    name, int(_FAIL_WINDOW), _FAIL_MAX_PER_WINDOW, exc)
+            return
+
+        # 只保留调用栈末尾若干帧：Bridge 的栈很深，全文会淹没关键信息
+        lines = [ln for ln in str(stack or "").strip().splitlines() if ln.strip()]
+        tail = "\n".join(lines[-12:]) if lines else "(无堆栈)"
+        get_logger("bridge").error(
+            "Bridge.%s 失败: %s: %s\n参数: %s\n%s",
+            name, type(exc).__name__, exc, _summarize_args(args, kwargs), tail)
+    except Exception:
+        # 记录失败绝不能再抛：否则一次故障会变成一次崩溃
+        pass
+
+
+def _instrument_bridge(cls: type) -> None:
+    """把 Bridge 的所有公开方法包一层。幂等：重复调用不会套两层。"""
+    for name in dir(cls):
+        if name.startswith("_") or name in _INSTRUMENT_SKIP:
+            continue
+        attr = cls.__dict__.get(name)
+        # 只处理本类定义的；继承来的已在基类被包装过一次（或由回退通道挂上）
+        if attr is None:
+            continue
+        if isinstance(attr, (staticmethod, classmethod)):
+            # staticmethod/classmethod 包装会破坏描述符协议，跳过记录层面
+            continue
+        if not callable(attr):
+            continue
+        if getattr(attr, "__wrapped_by_bridge__", False):
+            continue
+
+        wrapped = _make_instrumented(name, attr)
+        wrapped.__wrapped_by_bridge__ = True  # type: ignore[attr-defined]
+        setattr(cls, name, wrapped)
+
+
+_instrument_bridge(_BaseBridge)
+_instrument_bridge(Bridge)
 
 __all__ = ["Bridge"]

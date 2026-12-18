@@ -21,6 +21,16 @@ DEFAULT_CONFIG = {
         "model": "agnes-2.5-flash",
         "ollama_url": "http://localhost:11434",
         "ollama_model": "llama3.2",
+        # 能力参数：由设置页「AI 引擎 → 运行参数」面板维护（web_api/bridge.py
+        # 的 get_ai_tuning/save_ai_tuning）。缺省值与改造前的硬编码一致，
+        # 不写这个字段时行为完全不变。
+        "tuning": {
+            "temperature": 0.3,        # 0.0~1.5，排障场景建议 0.2~0.4
+            "context_messages": 24,    # 发给模型的历史消息上限（含工具结果）
+            "request_timeout": 90,     # 单次请求超时（秒）
+            "max_retries": 2,          # 网络类失败的重试次数（不含首次）
+            "fallback": "stop",       # 云端不可用时：stop 停并提示 / ollama 转本机
+        },
     },
     "ui": {"theme": "light", "auto_start_diagnosis": False},
     "driver_catalog": {"enabled": False},

@@ -11,8 +11,11 @@ datas += [('naps2', 'naps2')]
 # 运行期只认打进包里的这份（exe 同级的 provision.json 不读，见 core/provision.py）。
 if os.path.isfile('provision.json'):
     datas += [('provision.json', '.')]
-# web_api/bridge.py 是加载层，实现取自编译产物（改名避免与加载层自身编译产物同名覆盖）；
-# 必须一并打包，否则运行期找不到。
+# web_api/bridge.py 是加载层，实现取自 _bridge_impl.py（源码优先）。
+# 必须一并打包 .py，否则运行期会退到字节码（版本一变就不兼容）。
+# 同时保留 .pyc 作为回退通道：源码加载失败时仍能启动，只是行为可能是旧的
+# （此时 system_info 的 bridge_impl 字段会显示 "bytecode"）。
+datas += [('web_api/_bridge_impl.py', 'web_api')]
 datas += [('web_api/_bridge_impl.pyc', 'web_api')]
 datas += [('skills', 'skills')]
 datas += collect_data_files('webview')
@@ -36,10 +39,10 @@ hiddenimports = [
     'webview2_check',
 ]
 
-# 桥接层 web_api/_bridge_impl.pyc 内部的 "from core import ..." / "from ai import ..."
+# 桥接层 web_api/_bridge_impl.py 内部的 "from core import ..." / "from ai import ..."
 # 是运行期动态导入，PyInstaller 静态分析看不见；不显式收集会在运行期抛
 # "cannot import name 'machine' from 'core'" 之类错误（打包体也从 ~115MB 掉到 ~26MB，
-# 症状就是诊断/修复功能全部失效）。
+# 症状就是诊断/修复功能全部失效）。（同一套收集对源码与字节码都有效。）
 hiddenimports += collect_submodules('core')
 hiddenimports += collect_submodules('ai')
 

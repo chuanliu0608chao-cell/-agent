@@ -20,6 +20,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from app_log import get_logger
+
+logger = get_logger("agent")
+
 MAX_STEPS = 14
 MAX_RESULT_CHARS = 2000
 # 历史总字符预算：超过后从最早的完整用户轮次开始丢弃，防止长工具输出撑爆上下文
@@ -355,6 +359,11 @@ def _disk_space(_args: Dict[str, Any]) -> Any:
     return report()
 
 
+def _disk_layout(_args: Dict[str, Any]) -> Any:
+    from core.disk_space import layout
+    return layout()
+
+
 def _monitor_brightness(_args: Dict[str, Any]) -> Any:
     from core.monitor_brightness import get_brightness
     return get_brightness()
@@ -458,7 +467,9 @@ def _action_whitelist() -> Dict[str, Dict[str, Any]]:
         from core.toolbox import TOOL_ACTIONS
         allowed |= {a["id"] for a in TOOL_ACTIONS if str(a.get("command") or "").strip()}
     except Exception:
-        pass
+        # 不能静默：这一项挂了，智能体能调用的动作会少一批，
+        # 表现是“这个操作它不会做”，没有任何报错，极难定位。
+        logger.warning("加载 toolbox 动作白名单失败，智能体可执行动作将不完整", exc_info=True)
     # 检测系统版本是只读工具，无需出现在变更动作清单里
     allowed.discard("detect_windows_version")
 
@@ -606,7 +617,16 @@ def _unshare_scan_folder(args: Dict[str, Any]) -> Any:
 
 def _office_printer_discover(args: Dict[str, Any]) -> Any:
     from core.office_deploy import discover
-    return discover(prefix=str(args.get("prefix") or ""))
+    from core.scanner import desk_prep
+
+    result = discover(prefix=str(args.get("prefix") or ""))
+    if not isinstance(result, dict):
+        result = {"ok": False, "error": "发现没有返回结果"}
+    try:
+        result["scan_to"] = desk_prep()
+    except Exception as exc:
+        result["scan_to"] = {"ok": False, "error": str(exc)}
+    return result
 
 
 def _universal_driver_status(_args: Dict[str, Any]) -> Any:
@@ -986,6 +1006,17 @@ READONLY_TOOLS: List[ToolDef] = [
         timeout=0,
     ),
     ToolDef(
+        name="disk_layout",
+        description=(
+            "只读查看每块本地盘和可移动盘的容量，以及物理磁盘健康状态。"
+            "用户问还剩多少空间、硬盘健康、SMART、分区情况时调用。"
+            "不格式化，不调整分区，不克隆整盘。"
+        ),
+        parameters={"type": "object", "properties": {}},
+        handler=_disk_layout,
+        timeout=60,
+    ),
+    ToolDef(
         name="disk_space",
         description="查看系统盘剩余空间，以及临时文件、桌面、下载、Windows 更新缓存各占多少。不列出文件名，不删除。",
         parameters={"type": "object", "properties": {}},
@@ -1045,8 +1076,9 @@ READONLY_TOOLS: List[ToolDef] = [
     ToolDef(
         name="share_printer_status",
         description=(
-            "只读检查打印共享链路：Spooler、LanmanServer、LanmanWorkstation 是否在运行，"
-            "并给出可执行的修复动作 id。共享打印机报错、发现不了共享时先调用。"
+            "只读检查共享打印：三个服务、已有的 WPP 和老系统兼容评估、"
+            "Point and Print、纸张 Letter/A4、WSD 和通用 IPP 驱动。"
+            "不改策略，不把 RPC 认证写成 0，不改纸张。"
         ),
         parameters={"type": "object", "properties": {}},
         handler=_share_printer_status,
@@ -1217,7 +1249,7 @@ READONLY_TOOLS: List[ToolDef] = [
             },
         },
         handler=_office_printer_discover,
-        timeout=45.0,
+        timeout=90.0,
     ),
     ToolDef(
         name="universal_driver_status",
@@ -1761,7 +1793,7 @@ SYSTEM_PROMPT = """你是 Windows 桌面运维智能体，服务打印机、电�
 - 打印按 Spooler、对象、驱动、队列、端口查。蓝屏 bsod_scan。卡顿 system_checkup。全面检查 system_inventory。
 - 错误码 error_code_lookup。暂停更新 pause_windows_update。目录写了已收进智能体的，调用对应工具，不要 software_launch。
 - 清理先 disk_space，再 system_cleanup_scan。卸载用 installed_apps，MSI 才 uninstall_app。亮度用 monitor_brightness。激活破解不打开、不讲解。
-- 分区、坏道、深度缓存才查 MangoDisk。找软件：software_search 再 software_launch，不编造路径。
+- 容量和健康用 disk_layout。深度缓存、大文件、重复文件才打开 MangoDisk。找软件：software_search 再 software_launch，不编造路径。
 - 新机装打印机用 new_printer_guide。共享或批量打印先 oneprinter_status，只给路径，不擅自启动。
 - 不读用户文件内容。激活破解和抢票不打开、不讲解。
 """
@@ -1779,12 +1811,52 @@ def _system_prompt() -> str:
         base += "\n当前日期：{} 年 {} 月 {} 日，星期{}。涉及日期、星期、农历换算时以此为准。".format(
             now.year, now.month, now.day, week)
     except Exception:
-        pass
+        # 只影响提示词里的“今天是几号”，排障本身不依赖它。
+        logger.debug("注入当前日期失败（不影响排障）", exc_info=True)
     return base
 
 # ==========================================================================
 # 五、ReAct 主循环
 # ==========================================================================
+
+def _trim_history(messages: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    """按窗口上限裁剪发给模型的历史，保留 system 提示。
+
+    不能只做简单切片：tool 消息必须紧跟在带 tool_calls 的 assistant 后面，
+    否则云端会直接报 400。所以切点落在工具结果里时，要回溯到发起这批调用的
+    assistant，把父消息一起带上；如果只是把前导 tool 丢掉，遇到「窗口整个落在
+    工具结果里」的情况会把上下文清空（只剩 system），模型等于从零开始。
+
+    界面上的完整历史不受影响，这里只影响出网副本。
+    """
+    limit = max(4, int(limit or 0))
+    if len(messages) <= limit:
+        return messages
+    head: List[Dict[str, Any]] = []
+    body = messages
+    if messages and messages[0].get("role") == "system":
+        head = [messages[0]]
+        body = messages[1:]
+
+    start = len(body) - max(1, limit - len(head))
+    # 切点滑进连连的 tool 结果里：向前回退到它们前面的 assistant（即父调用）
+    hand_back = False
+    while start > 0 and body[start].get("role") == "tool":
+        start -= 1
+        hand_back = True
+    tail = body[max(0, start):]
+    # 回退后若引头的 assistant 不带 tool_calls（或不存在），这批 tool 仍会被孤立，丢掉
+    if hand_back and tail and tail[0].get("role") != "assistant":
+        while tail and tail[0].get("role") == "tool":
+            tail = tail[1:]
+    # 开头的 assistant 带着 tool_calls，但对应结果已被切掉 → 一并丢掉
+    while tail and tail[0].get("role") == "assistant" and tail[0].get("tool_calls"):
+        if len(tail) < 2 or tail[1].get("role") != "tool":
+            tail = tail[1:]
+        else:
+            break
+    return head + tail
+
 
 class Agent:
     """ReAct Agent 主类。一个实例保留一整段会话的工具上下文。"""
@@ -1831,7 +1903,7 @@ class Agent:
         贴的打印机名就永远漏出去。
         """
         if self._redactor is None:
-            return self.messages
+            return _trim_history(self.messages, self._context_limit())
         out: List[Dict[str, Any]] = []
         for message in self.messages:
             item = dict(message)
@@ -1839,7 +1911,44 @@ class Agent:
             if isinstance(content, str) and content:
                 item["content"] = self._to_model(content)
             out.append(item)
-        return out
+        return _trim_history(out, self._context_limit())
+
+    def _context_limit(self) -> int:
+        """发给模型的历史条数上限（设置页 → AI 引擎 → 上下文窗口）。"""
+        try:
+            value = int(getattr(self.engine, "context_messages", 24) or 24)
+        except (TypeError, ValueError):
+            return 24
+        return max(4, min(64, value))
+
+    def _chat_with_fallback(self, schemas: List[Dict[str, Any]],
+                            first_error: Exception) -> Optional[Dict[str, Any]]:
+        """模型调用失败时的降级处理（设置页 → 断网降级策略）。
+
+        stop    —— 停本轮并提示原因（改造前的行为，默认值）
+        ollama  —— 云端不可用时自动改走本机 Ollama，本会话后续均用它
+        返回 None 表示本轮到此为止。
+        """
+        config = getattr(self.engine, "config", None) or {}
+        mode = str(config.get("mode") or "")
+        fallback = str(getattr(self.engine, "fallback", "stop") or "stop")
+        if fallback != "ollama" or mode != "cloud":
+            return None
+        try:
+            from config import get_ai_config as _read_ai_config
+            from ai.engine import AIEngine as _AIEngine
+
+            switch_to = dict(_read_ai_config() or {})
+            switch_to["mode"] = "offline"
+            self.engine = _AIEngine(switch_to)
+            # 本机推理不出网，云端模式下建的脱敏器不再需要
+            self._redactor = None
+            self._emit({"type": "message", "role": "assistant",
+                        "content": "云端接口不可用（{}）。已按设置切换为本机 Ollama 继续。"
+                                   .format(first_error)})
+            return self.engine.chat(messages=self._messages_for_model(), tools=schemas)
+        except Exception:
+            return None
 
     def _from_model(self, args: Any) -> Any:
         """把模型回传参数里的占位符还原成真值。"""
@@ -1857,7 +1966,9 @@ class Agent:
         try:
             self._redactor.register_from_result(result)
         except Exception:
-            pass
+            # 安全相关：登记失败意味着后续发给模型的文本里可能残留本机标识。
+            # 不中断对话，但必须在日志里留痕，否则“脱敏失效”永远查不出来。
+            logger.warning("脱敏器登记工具结果失败，本轮可能有本机标识未脱敏", exc_info=True)
 
     # ---------------------------------------------------------------- 会话
     def reset(self) -> None:
@@ -1869,7 +1980,8 @@ class Agent:
             try:
                 self._redactor.reset()
             except Exception:
-                pass
+                # 占位符映射没清干净：新会话可能沿用旧会话的 PRINTER_1 指向。
+                logger.warning("脱敏器重置失败，新会话可能残留旧占位符", exc_info=True)
 
     def abort(self) -> None:
         self._aborted = True
@@ -1907,6 +2019,40 @@ class Agent:
 
         self.messages = [head] + rest
 
+    def _uses_desk(self) -> bool:
+        return bool(getattr(self, "_force_desk", False))
+
+    def _ollama_ready(self, cfg: Dict[str, Any]) -> bool:
+        try:
+            from core.env_check import _ollama_reachable
+            ok, detail = _ollama_reachable(str(cfg.get("ollama_url") or ""), 1.2)
+        except Exception:
+            return False
+        if not ok:
+            return False
+        models = detail if isinstance(detail, list) else []
+        if not models:
+            return False
+        wanted = str(cfg.get("ollama_model") or "llama3.2").split(":")[0]
+        return any(str(item).split(":")[0] == wanted for item in models)
+
+    def _route_local(self) -> None:
+        """没有可用模型时直接走本机单机，避免每句话都空等云端或 Ollama。"""
+        self._force_desk = False
+        self._desk_note = False
+        if self.engine is None:
+            return
+        cfg = getattr(self.engine, "config", None) or {}
+        if not isinstance(cfg, dict):
+            return
+        mode = str(cfg.get("mode") or "")
+        if mode == "desk" or (mode == "cloud" and not str(cfg.get("api_key") or "").strip()):
+            self._force_desk = True
+            return
+        if mode == "cloud":
+            return
+        self._force_desk = not self._ollama_ready(cfg)
+
     # ---------------------------------------------------------------- 主循环
     def chat(self, user_message: str, allow_mutating: bool = True) -> List[Dict[str, Any]]:
         """执行一次 ReAct 循环，返回事件列表，同时通过 ui.emit_event 推送。"""
@@ -1914,7 +2060,9 @@ class Agent:
         self.step_count = 0
         self._events = []
         self._turn_cache = {}
+        self._force_desk = False
         self._trim_history()
+        self._route_local()
 
         text = str(user_message or "").strip()
         if not text:
@@ -1930,7 +2078,8 @@ class Agent:
             try:
                 self._redactor.register_from_text(text)
             except Exception:
-                pass
+                # 安全相关：用户这句里贴的打印机名/主机名可能原样发给云端。
+                logger.warning("脱敏器登记用户输入失败，本轮输入可能未脱敏", exc_info=True)
         self.messages.append({"role": "user", "content": text})
         self._emit({"type": "message", "role": "user", "content": text})
 
@@ -1943,10 +2092,24 @@ class Agent:
             self._emit({"type": "thinking",
                         "content": "第 {} 步：正在分析并选择工具".format(self.step_count)})
             try:
-                raw = self.engine.chat(messages=self._messages_for_model(), tools=schemas)
+                if self._uses_desk():
+                    from ai.desk import reply as desk_reply
+                    raw = desk_reply(self.messages)
+                else:
+                    raw = self.engine.chat(messages=self._messages_for_model(), tools=schemas)
             except Exception as exc:
-                self._emit({"type": "error", "content": "模型调用失败：{}".format(exc)})
-                break
+                raw = self._chat_with_fallback(schemas, exc)
+                if raw is None:
+                    self._force_desk = True
+                    if not getattr(self, "_desk_note", False):
+                        self._desk_note = True
+                        self._emit({
+                            "type": "message",
+                            "role": "assistant",
+                            "content": "云端和本机 Ollama 这次都不可用，已改用本机单机继续。",
+                        })
+                    from ai.desk import reply as desk_reply
+                    raw = desk_reply(self.messages)
 
             assistant = self._parse_assistant_reply(raw)
             content = str(assistant.get("content") or "").strip()
@@ -2344,7 +2507,10 @@ class Agent:
             if matches:
                 lines.append("本地驱动匹配 {} 个：".format(len(matches)))
                 for row in matches[:4]:
-                    lines.append("  - {}（{}）".format(row.get("name") or "", row.get("rel") or ""))
+                    hint = str(row.get("hint") or row.get("reason") or "").strip()
+                    lines.append("  - {}（{}）{}".format(
+                        row.get("name") or "", row.get("rel") or "",
+                        " " + hint if hint else ""))
             else:
                 lines.append("本地驱动库没有匹配项。")
             if result.get("official_link"):
@@ -2391,15 +2557,43 @@ class Agent:
                 lines.append("审计日志：{}".format(result["audit"]))
             return self._truncate("\n".join(lines))
 
+        if tool_name == "share_printer_status" and isinstance(result, dict):
+            if result.get("text"):
+                return self._truncate(str(result["text"]))
+            return self._truncate(str(result.get("note") or "共享状态没有返回说明。"))
+
         if tool_name == "office_printer_discover" and isinstance(result, dict):
+            lines = []
+            scan_to = result.get("scan_to") if isinstance(result.get("scan_to"), dict) else {}
+            if scan_to.get("branch"):
+                lines.append(str(scan_to["branch"]))
+            if scan_to.get("ok") is False and scan_to.get("error"):
+                lines.append("扫描共享这次没读到：{}".format(scan_to["error"]))
+            elif scan_to:
+                exists = "已有" if scan_to.get("share_exists") else "还没有"
+                lines.append("扫描目录 {}，共享 {}（{}）。".format(
+                    scan_to.get("output_dir") or "",
+                    scan_to.get("share_name") or "",
+                    exists))
+                unc = scan_to.get("unc_paths") or []
+                if unc:
+                    lines.append("面板填 SMB，路径 {}，用户名用这台电脑现有账户。".format(unc[0]))
+                elif not scan_to.get("share_exists"):
+                    lines.append("共享还没建。面板先别填。要建共享时再确认。")
+                wia = scan_to.get("wia") if isinstance(scan_to.get("wia"), dict) else {}
+                if wia.get("suggestion"):
+                    lines.append(str(wia["suggestion"]))
+                elif wia.get("detail"):
+                    lines.append("WIA {}：{}".format(wia.get("status") or "", wia.get("detail") or ""))
             if result.get("ok") is False and result.get("error"):
-                return "发现失败：{}".format(result["error"])
+                lines.append("发现失败：{}".format(result["error"]))
+                return self._truncate("\n".join(lines))
             usb = result.get("usb") or []
             net = result.get("network") or []
-            lines = ["网段：{}".format(result.get("prefix") or "（没有私网地址）")]
+            lines.append("网段：{}".format(result.get("prefix") or "（没有私网地址）"))
             if usb:
                 lines.append("USB 打印机 {} 台：".format(len(usb)))
-                for row in usb[:8]:
+                for row in usb[:4]:
                     lines.append("  {} [{}]".format(
                         row.get("name") or row.get("instance_id") or "",
                         row.get("status") or ""))
@@ -2407,16 +2601,9 @@ class Agent:
                 lines.append("没有发现 USB 打印机。")
             if net:
                 lines.append("9100 端口 {} 个：{}".format(
-                    len(net), ", ".join(str(row.get("ip") or "") for row in net[:12])))
+                    len(net), ", ".join(str(row.get("ip") or "") for row in net[:8])))
             else:
                 lines.append("这一段没有开着 9100 的地址。")
-            share = result.get("scan_share") or {}
-            if share:
-                lines.append("扫描目录 {}，共享名 {}".format(
-                    share.get("path") or "", share.get("share") or ""))
-            inst = result.get("installer") or {}
-            lines.append("安装包：{}（{}）".format(
-                inst.get("path") or "", "在" if inst.get("present") else "不在"))
             if result.get("note"):
                 lines.append(str(result["note"]))
             return self._truncate("\n".join(lines))
@@ -2434,12 +2621,82 @@ class Agent:
                 inst.get("path") or "", "在" if inst.get("present") else "不在"))
             return self._truncate("\n".join(lines))
 
+        if tool_name in ("disk_space", "disk_layout", "system_cleanup_scan", "system_cleanup_apply") and isinstance(result, dict):
+            return self._format_disk_result(tool_name, result)
+
         try:
             # 紧凑 JSON（无缩进空白），同样信息量更省 token
             text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         except Exception:
             text = str(result)
         return self._truncate(text)
+
+    @staticmethod
+    def _byte_text(size: Any) -> str:
+        try:
+            value = float(max(0, int(size)))
+        except (TypeError, ValueError):
+            return "0 B"
+        for unit in ("B", "KB", "MB", "GB"):
+            if value < 1024 or unit == "GB":
+                if unit == "B":
+                    return "{} B".format(int(value))
+                return "{:.1f} {}".format(value, unit)
+            value /= 1024.0
+        return "0 B"
+
+    def _format_disk_result(self, tool_name: str, result: Dict[str, Any]) -> str:
+        if result.get("ok") is False and result.get("error"):
+            return "失败：{}".format(result.get("error"))
+        if tool_name == "system_cleanup_apply":
+            return self._truncate(str(result.get("summary") or "清理已结束。"))
+        if tool_name == "system_cleanup_scan":
+            lines = [str(result.get("summary") or "扫描结束。")]
+            for row in result.get("categories") or []:
+                if not isinstance(row, dict) or not row.get("files"):
+                    continue
+                lines.append("- {}：{} 个，{}".format(
+                    row.get("label") or row.get("id") or "",
+                    row.get("files"),
+                    self._byte_text(row.get("bytes")),
+                ))
+            lines.append("扫描没有删除文件。")
+            return self._truncate("\n".join(lines))
+        if tool_name == "disk_space":
+            lines = [str(result.get("summary") or "")]
+            for row in result.get("folders") or []:
+                if not isinstance(row, dict) or not row.get("bytes"):
+                    continue
+                lines.append("- {} {}".format(row.get("label") or "", row.get("text") or ""))
+            return self._truncate("\n".join(line for line in lines if line))
+        lines = []
+        for row in result.get("volumes") or []:
+            if not isinstance(row, dict):
+                continue
+            kind = "可移动盘" if row.get("kind") == "removable" else "本地盘"
+            lines.append("{}（{}）已用 {} / {}，剩余 {}（{}%）".format(
+                row.get("letter") or "",
+                kind,
+                row.get("used_text") or "",
+                row.get("total_text") or "",
+                row.get("free_text") or "",
+                row.get("used_percent") if row.get("used_percent") is not None else "?",
+            ))
+        disks = result.get("disks") or []
+        if disks:
+            for row in disks[:6]:
+                if not isinstance(row, dict):
+                    continue
+                lines.append("磁盘 {} {}：{}".format(
+                    row.get("disk") or "",
+                    row.get("model") or "",
+                    row.get("health") or "未知",
+                ))
+        elif not result.get("health_ok"):
+            lines.append("暂时读不到磁盘健康数据。")
+        if result.get("note"):
+            lines.append(str(result["note"]))
+        return self._truncate("\n".join(lines) or "没有读到磁盘。")
 
     @staticmethod
     def _format_action_result(result: Any) -> str:

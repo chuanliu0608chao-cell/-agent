@@ -141,20 +141,53 @@ def _ollama_reachable(url: str, timeout: float = 1.5) -> tuple:
         return False, str(exc)
 
 
+def _desk_cover(mode: str, message: str, model: str = "") -> Dict[str, Any]:
+    """模型不可用时对话仍可用。ready 为真，避免把整台电脑挡在设置页外面。"""
+    return {
+        "mode": mode,
+        "effective": "desk",
+        "model": model,
+        "base_url": "",
+        "has_key": False,
+        "ready": True,
+        "fallback": True,
+        "message": message,
+        "hint": "直接在对话里说事。云端 Key 和 Ollama 都是可选的。",
+    }
+
+
 def _ai() -> Dict[str, Any]:
     cfg = get_ai_config() or {}
     mode = str(cfg.get("mode") or "offline")
+    if mode == "desk":
+        return {
+            "mode": mode,
+            "effective": "desk",
+            "model": "本机单机",
+            "base_url": "",
+            "has_key": False,
+            "ready": True,
+            "fallback": False,
+            "message": "本机单机，不需要 API Key",
+            "hint": "",
+        }
     if mode == "cloud":
         has_key = bool(cfg.get("api_key"))
         model = str(cfg.get("model") or "")
+        if not has_key:
+            covered = _desk_cover(mode, "这台电脑没有可用的 API Key，对话走本机单机", model)
+            covered["base_url"] = str(cfg.get("base_url") or "")
+            return covered
         return {
             "mode": mode,
+            "effective": "cloud",
             "model": model,
             "base_url": str(cfg.get("base_url") or ""),
             "has_key": has_key,
-            "ready": has_key,
-            "message": "云端 API 已配置" if has_key else "云端模式未填 API Key",
-            "hint": "" if has_key else "到「设置 → AI 引擎」填写 Key 后点测试连接",
+            "ready": True,
+            "fallback": False,
+            "message": "云端 API 已配置",
+            "hint": "",
         }
     url = str(cfg.get("ollama_url") or "http://localhost:11434")
     model = str(cfg.get("ollama_model") or "llama3.2")
@@ -162,28 +195,22 @@ def _ai() -> Dict[str, Any]:
     if ok:
         models = detail if isinstance(detail, list) else []
         installed = any(str(m).split(":")[0] == model.split(":")[0] for m in models)
-        return {
-            "mode": mode,
-            "model": model,
-            "base_url": "",
-            "ollama_url": url,
-            "has_key": False,
-            "ready": installed,
-            "models": models,
-            "message": ("本地 Ollama 可用，已装 {}".format(model)) if installed
-                       else "Ollama 在运行，但没找到模型 {}".format(model),
-            "hint": "" if installed else "执行 ollama pull {}，或改用云端 API".format(model),
-        }
-    return {
-        "mode": mode,
-        "model": model,
-        "base_url": "",
-        "ollama_url": url,
-        "has_key": False,
-        "ready": False,
-        "message": "本地 Ollama 未运行",
-        "hint": "启动 ollama serve，或在「设置 → AI 引擎」切到云端 API 填 Key",
-    }
+        if installed:
+            return {
+                "mode": mode,
+                "effective": "offline",
+                "model": model,
+                "base_url": "",
+                "ollama_url": url,
+                "has_key": False,
+                "ready": True,
+                "fallback": False,
+                "models": models,
+                "message": "本地 Ollama 可用，已装 {}".format(model),
+                "hint": "",
+            }
+        return _desk_cover(mode, "Ollama 在运行，但没找到模型 {}，对话走本机单机".format(model), model)
+    return _desk_cover(mode, "本机没有可用的 Ollama，对话走本机单机", model)
 
 
 def _print() -> Dict[str, Any]:
@@ -249,11 +276,16 @@ def _checks(data: Dict[str, Any], wv: Dict[str, Any], ai: Dict[str, Any],
         "fix_hint": "" if wv["available"] else "Win7 需 109 固定版；Win10/11 装 Evergreen 运行时",
     })
 
+    if ai.get("effective") == "desk":
+        where = "本机单机"
+    elif ai.get("mode") == "cloud":
+        where = "云端"
+    else:
+        where = "本地"
     checks.append({
         "key": "ai", "label": "AI 引擎",
         "status": "ok" if ai["ready"] else "bad",
-        "detail": "{} · {}".format(
-            "云端" if ai["mode"] == "cloud" else "本地", ai["message"]),
+        "detail": "{} · {}".format(where, ai["message"]),
         "fix_hint": ai.get("hint") or "",
         "route": "/settings",
     })

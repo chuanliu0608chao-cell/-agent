@@ -148,7 +148,7 @@ export function OverviewView() {
       title: 'AI 引擎可对话',
       hint: ai?.ready
         ? ai?.message || '已配置，可直接对话'
-        : '未配置 API Key 或本地模型：现在发消息会失败，先点右侧配置',
+        : ai?.message || '对话会改用本机单机，直接查这台电脑',
       icon: KeyRound,
       to: '/settings',
       action: ai?.ready ? '调整配置' : '去配置',
@@ -307,7 +307,7 @@ export function OverviewView() {
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-[12px] text-warn">
             <AlertTriangle size={15} />
             <span className="min-w-0 flex-1">
-              AI 引擎未就绪（{ai?.message || '未配置'}）。现在发送问题会失败，先配置后即可正常对话。
+              {ai?.message || 'AI 引擎这次没通过检查'}。对话会改用本机单机继续查这台电脑。
             </span>
             <Button size="sm" variant="secondary" onClick={() => navigate('/settings')}>
               去配置
@@ -368,7 +368,9 @@ export function OverviewView() {
                 <span className="text-[11px] text-muted">可用度</span>
               </div>
               <div className="mt-1.5 truncate text-[11px] text-muted">
-                {ai?.mode === 'cloud' ? '云端 API' : '本地 Ollama'} · {ai?.model || '未配置模型'}
+                {ai?.effective === 'desk'
+                  ? '本机单机 · 不需要 Key'
+                  : `${ai?.mode === 'cloud' ? '云端 API' : '本地 Ollama'} · ${ai?.model || '未配置模型'}`}
               </div>
             </div>
             <p className="line-clamp-2 text-[11px] leading-relaxed text-muted">

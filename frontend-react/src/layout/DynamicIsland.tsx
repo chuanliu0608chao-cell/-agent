@@ -38,9 +38,7 @@ export function DynamicIsland() {
   }, [])
 
   const running = Boolean(status?.running)
-  const model = status?.ok
-    ? `${status.mode === 'cloud' ? '云端' : '本地'}${status.model ? ' · ' + status.model : ''}`
-    : 'AI 未就绪'
+  const model = api.routeLabel(status)
   const tools = status?.tools || 0
 
   function newChat() {

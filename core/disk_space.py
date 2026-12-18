@@ -115,3 +115,71 @@ def report(environ: Optional[Dict[str, str]] = None,
             drive, _fmt(free), top,
         ),
     }
+
+
+def volumes() -> List[Dict[str, Any]]:
+    """本机固定盘和可移动盘的容量。不读网络盘，不写磁盘。"""
+    if os.name != "nt":
+        return []
+    import ctypes
+
+    kernel = ctypes.windll.kernel32
+    kernel.GetLogicalDriveStringsW.restype = ctypes.c_uint
+    needed = int(kernel.GetLogicalDriveStringsW(0, None) or 0)
+    if needed <= 0:
+        return []
+    buf = ctypes.create_unicode_buffer(needed)
+    written = int(kernel.GetLogicalDriveStringsW(needed, buf) or 0)
+    if written <= 0:
+        return []
+    raw = ctypes.wstring_at(ctypes.addressof(buf), written)
+    letters = [item for item in raw.split("\x00") if item]
+    kinds = {2: "removable", 3: "fixed"}
+    rows: List[Dict[str, Any]] = []
+    for letter in letters:
+        kind = kinds.get(int(kernel.GetDriveTypeW(letter) or 0))
+        if not kind:
+            continue
+        try:
+            usage = shutil.disk_usage(letter)
+        except OSError:
+            continue
+        total = int(usage.total)
+        free = int(usage.free)
+        used = max(0, total - free)
+        percent = int(round(used * 100 / total)) if total else 0
+        rows.append({
+            "letter": letter.rstrip("\\"),
+            "kind": kind,
+            "total_bytes": total,
+            "free_bytes": free,
+            "used_bytes": used,
+            "used_percent": percent,
+            "total_text": _fmt(total),
+            "free_text": _fmt(free),
+            "used_text": _fmt(used),
+        })
+    rows.sort(key=lambda item: (0 if item["kind"] == "fixed" else 1, item["letter"]))
+    return rows
+
+
+def layout() -> Dict[str, Any]:
+    """容量条和磁盘健康。只读，对应现场先看盘再决定清不清理。"""
+    rows = volumes()
+    health: Dict[str, Any] = {"ok": False, "disks": [], "source": ""}
+    try:
+        from core.checkup_collect import collect_disk_health
+        found = collect_disk_health()
+        if isinstance(found, dict):
+            health = found
+    except Exception as exc:
+        health = {"ok": False, "disks": [], "source": "", "error": str(exc)}
+    disks = health.get("disks") if isinstance(health.get("disks"), list) else []
+    return {
+        "ok": True,
+        "volumes": rows,
+        "disks": disks,
+        "health_ok": bool(health.get("ok")),
+        "source": str(health.get("source") or ""),
+        "note": "只读。扫描不改磁盘。不格式化，不调整分区，不克隆整盘。",
+    }

@@ -1,7 +1,10 @@
-# DO NOT IMPORT：本文件是编码损坏残留（中文字符串错位替换），仅供审计参照。
-# 可维护源码见 web_api/_bridge_impl.py（第 10 项由 pyc 逐方法迁回，字节码回验一致）。
 # -*- coding: utf-8 -*-
-"""新前端（pywebview）与 Python 内核之间的桥接层。
+"""新前端（pywebview）与 Python 内核之间的桥接层——**运行期实现就是这个文件**。
+
+历史：本文件曾被打包成 `_bridge_impl.pyc`，运行期只加载字节码，源码被标记为
+"编码损坏残留，不要导入"。那个标记是错的（本文件一直是干净的 UTF-8）：
+引到导入它只会让一个 .pyc 的 magic number 绑死 Python 小版本，且核心逻辑
+彻底不可读。现已改为源码优先（见 bridge.py 的 `_load_impl`）。
 
 约束：
 - 只调用 core.* 与 config，不复制任何 PowerShell 命令；
@@ -10,6 +13,7 @@
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import threading
@@ -100,6 +104,17 @@ def _json_safe(value: Any, depth: int = 0) -> Any:
     return str(value)[:800]
 
 
+def _js_literal(value: Any) -> str:
+    """把对象转成可直接嵌进 evaluate_js 脚本的 JS 字面量。
+
+    为什么不用简单的 json.dumps：U+2028 / U+2029 在 JSON 里合法，但在旧 JS
+    引擎里会被当成换行，把字面量从中间截断。现代引擎已修，但 WebView2 版本
+    随客户机系统走，保守转义一次成本极低。
+    """
+    text = json.dumps(value, ensure_ascii=False)
+    return text.replace(" ", "\u2028").replace(" ", "\u2029")
+
+
 class _AgentUIBridge:
     """把 Agent 的 UI 协议转发到 Bridge 的私有方法。
 
@@ -137,7 +152,10 @@ class Bridge:
             from core import oneprinter_print
             oneprinter_print.set_picker(self._pick_oneprinter_files)
         except Exception:
-            pass
+            # 只影响一体机（oneprinter）的文件选择入口，主功能不受影响。
+            import app_log
+            app_log.get_logger("bridge").debug(
+                "挂载一体机文件选择器失败（该功能不可用）", exc_info=True)
 
     def _pick_oneprinter_files(self) -> list:
         if self._window is None:
@@ -196,7 +214,7 @@ class Bridge:
         for key in ("mode", "base_url", "model", "ollama_url", "ollama_model"):
             if key in payload:
                 ai[key] = str(payload.get(key) or "").strip()
-        if "mode" in payload and ai.get("mode") not in ("offline", "cloud"):
+        if "mode" in payload and ai.get("mode") not in ("offline", "cloud", "desk"):
             return {"ok": False, "error": "分析模式不合法"}
         if "api_key" in payload:
             value = str(payload.get("api_key") or "")
@@ -1125,8 +1143,8 @@ class Bridge:
             engine = AIEngine(get_ai_config())
             mode = (engine.config or {}).get("mode", "offline")
             if mode == "cloud" and not (engine.config or {}).get("api_key"):
-                return {"ok": False,
-                        "error": '云端模式未配置 API Key，请到系统设置填写并测试连接'}
+                return {"ok": True, "mode": "desk",
+                        "text": "这台电脑没有可用的 API Key。请到对话里说明现象，本机单机会直接查打印机和磁盘。"}
             text = engine.analyze(self._last_data, error_code=error_code or "")
             return {"ok": True, "text": text, "mode": mode}
         except Exception as exc:
@@ -1135,7 +1153,16 @@ class Bridge:
         """智能体页顶部状态：模式、模型、是否已配置 Key（不返回明文）。"""
         ai = app_config.load_config().get("ai") or {}
         mode = str(ai.get("mode") or "offline")
-        model = str(ai.get("model") if mode == "cloud" else ai.get("ollama_model") or "")
+        has_key = bool(ai.get("api_key"))
+        if mode == "desk" or (mode == "cloud" and not has_key):
+            effective = "desk"
+            model = "本机单机"
+        elif mode == "cloud":
+            effective = "cloud"
+            model = str(ai.get("model") or "")
+        else:
+            effective = "offline"
+            model = str(ai.get("ollama_model") or "")
         with self._agent_lock:
             running = bool(self._agent_state and not self._agent_state.get("done"))
         tools = 0
@@ -1147,8 +1174,9 @@ class Bridge:
         return {
             "ok": True,
             "mode": mode,
+            "effective": effective,
             "model": model,
-            "has_key": bool(ai.get("api_key")),
+            "has_key": has_key,
             "running": running,
             "tools": tools,
         }
@@ -1164,9 +1192,13 @@ class Bridge:
             engine = AIEngine(get_ai_config())
             cfg = engine.config or {}
             mode = str(cfg.get("mode") or "offline")
-            if mode == "cloud" and not cfg.get("api_key"):
-                return {"ok": False, "mode": mode,
-                        "error": "云端模式未配置 API Key，请到系统设置填写并测试连接"}
+            if mode == "desk" or (mode == "cloud" and not cfg.get("api_key")):
+                from ai.agent import Agent
+                events = Agent(engine).chat(text, allow_mutating=False)
+                spoken = [str(item.get("content") or "") for item in events
+                          if item.get("type") == "message" and item.get("role") == "assistant"]
+                return {"ok": True, "text": spoken[-1] if spoken else "",
+                        "tool_calls": [], "mode": "desk", "model": "本机单机"}
             messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT}]
             rows = history if isinstance(history, (list, tuple)) else []
             for row in rows[-12:]:
@@ -1212,13 +1244,45 @@ class Bridge:
         return self._agent
 
     def _agent_emit(self, event: Dict[str, Any]) -> None:
+        """记录一条智能体事件，并立即推给前端（推拉并行）。"""
         if not isinstance(event, dict):
             return
         with self._agent_lock:
             state = self._agent_state
             if not state:
                 return
-            state["events"].append(_json_safe(event))
+            safe = _json_safe(event)
+            # seq = 该事件在 state["events"] 里的下标，前端靠它与 poll 的 cursor 对齐
+            seq = len(state["events"])
+            state["events"].append(safe)
+            run_id = str(state.get("id") or "")
+        # 推送必须放在锁外：evaluate_js 是跨线程调用，会同步到 UI 线程执行，
+        # 而 UI 线程此时可能正在调 agent_poll 等这把锁 —— 锁内推送就是自锁。
+        self._agent_push(run_id, seq, safe)
+
+    def _agent_push(self, run_id: str, seq: int, event: Dict[str, Any]) -> None:
+        """把事件推给前端 window.__paAgentOnEvent(run_id, seq, event)。
+
+        推送是**尽力而为**：任何失败都只记 debug，因为前端还有低频轮询兜底。
+        窗口没 attach（如无头运行、RPC 壳）时直接返回，行为与改造前一致。
+        """
+        if not run_id:
+            return
+        window = self._window
+        if window is None:
+            return
+        evaluate = getattr(window, "evaluate_js", None)
+        if not callable(evaluate):
+            return
+        try:
+            payload = _js_literal({"run_id": run_id, "seq": seq, "event": event})
+            evaluate(
+                "window.__paAgentOnEvent && window.__paAgentOnEvent(%s)" % payload
+            )
+        except Exception:
+            # 不能让推送把对话弄断。前端 5s 兜底轮询会把漏掉的事件补齐。
+            import app_log
+            app_log.get_logger("bridge").debug("智能体事件推送失败", exc_info=True)
 
     def _agent_confirm_tool(self, request: Any) -> bool:
         """Agent 线程调用：推送确认请求并等待前端决定。超时视为取消。"""
@@ -1294,10 +1358,10 @@ class Bridge:
         except Exception as exc:
             return {"ok": False, "error": "读取 AI 配置失败：{}".format(exc)}
         mode = str(cfg.get("mode") or "offline")
-        if mode == "cloud" and not cfg.get("api_key"):
-            return {"ok": False, "mode": mode,
-                    "error": "云端模式未配置 API Key，请到系统设置填写并测试连接"}
-        model = str(cfg.get("model") if mode == "cloud" else cfg.get("ollama_model") or "")
+        if mode == "desk" or (mode == "cloud" and not cfg.get("api_key")):
+            model = "本机单机"
+        else:
+            model = str(cfg.get("model") if mode == "cloud" else cfg.get("ollama_model") or "")
 
         with self._agent_lock:
             state = self._agent_state
@@ -1384,7 +1448,10 @@ class Bridge:
             try:
                 self._agent.abort()
             except Exception:
-                pass
+                # 用户点了“停止”但没停下来，且界面会显示已停止 —— 必须留痕。
+                import app_log
+                app_log.get_logger("bridge").warning(
+                    "中止智能体失败：点了停止但后台可能仍在跑", exc_info=True)
         return {"ok": True}
 
     def agent_reset(self) -> Dict[str, Any]:
@@ -2184,18 +2251,18 @@ class Bridge:
         ai = cfg.get("ai") or {}
         mode = str(ai.get("mode") or "offline")
         has_key = bool(str(ai.get("api_key") or "").strip())
-        if mode == "cloud":
-            ready = has_key
-            label = '云端已配置' if ready else "云端缺少 API Key"
+        if mode == "desk":
+            ready = True
+            label = "本机单机"
+            target = ""
+        elif mode == "cloud":
+            ready = True
+            label = "云端已配置" if has_key else "未填 API Key，对话走本机单机"
             target = str(ai.get("base_url") or "")
-        elif mode == "ollama":
-            ready = bool(str(ai.get("ollama_url") or "").strip())
-            label = 'Ollama 已配置' if ready else "Ollama 地址为空"
-            target = str(ai.get("ollama_url") or "")
         else:
             ready = True
-            label = "离线规则引擎"
-            target = ""
+            label = "本地 Ollama" if str(ai.get("ollama_url") or "").strip() else "本机单机"
+            target = str(ai.get("ollama_url") or "")
         return {"ok": True, "mode": mode, "ready": ready, "label": label,
                 "target": target, "has_key": has_key,
                 "has_diagnosis": self._last_data is not None}

@@ -456,7 +456,7 @@ _EXT_TOOLS: Dict[str, Dict[str, Any]] = {
         "keywords": ("errorlookup",),
     },
     "mangodisk": {
-        "name": "MangoDisk 磁盘管理",
+        "name": "MangoDisk 磁盘清理",
         "dir": "MangoDisk",
         "keywords": ("mangodisk",),
     },

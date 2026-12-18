@@ -32,7 +32,8 @@ export function Button({
   return (
     <button
       className={cn(
-        'inline-flex select-none items-center justify-center font-medium transition-all disabled:pointer-events-none disabled:opacity-50',
+        // whitespace-nowrap：标题旁的按钮在窄窗口里不能被压成「测/试/连/接」竖排
+        'inline-flex select-none items-center justify-center whitespace-nowrap font-medium transition-all disabled:pointer-events-none disabled:opacity-50',
         VARIANTS[variant],
         SIZES[size],
         className,
@@ -81,12 +82,13 @@ export function SectionHead({
   extra?: ReactNode
 }) {
   return (
-    <div className="flex items-start justify-between gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
       <div className="min-w-0">
         <h2 className="text-[15px] font-semibold tracking-tight text-ink">{title}</h2>
         {desc ? <p className="mt-1 text-xs leading-relaxed text-muted">{desc}</p> : null}
       </div>
-      {extra}
+      {/* extra 里通常是按钮组：必须 shrink-0，否则描述文字一长就把按钮压成竖排 */}
+      {extra ? <div className="shrink-0">{extra}</div> : null}
     </div>
   )
 }

@@ -29,6 +29,7 @@ def test_guide_filters_generic_and_matches_local_driver(monkeypatch):
     assert result["brand"] == "惠普"
     assert result["official_link"].startswith("https://support.hp.com")
     assert result["matches"][0]["path"] == "X:/drivers/惠普/M1005.exe"
+    assert result["matches"][0]["hint"]
     assert any("安装" in step["title"] for step in result["steps"])
 
 

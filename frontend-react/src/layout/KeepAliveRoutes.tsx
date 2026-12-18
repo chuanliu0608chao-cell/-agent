@@ -26,6 +26,8 @@ const VIEWS: Record<string, () => ReactNode> = {
 
 function resolveKey(pathname: string): string | null {
   if (pathname.startsWith('/capabilities')) return '/capabilities'
+  // 设置页有二级路由（/settings/ai 等），都归到 /settings 这个保活视图
+  if (pathname.startsWith('/settings')) return '/settings'
   return VIEWS[pathname] ? pathname : null
 }
 

@@ -126,13 +126,29 @@ def guide(model: str = "") -> Dict[str, Any]:
         items = scan.get("items") or []
         probe = [{"Name": name, "DriverName": name} for name in candidates]
         rows = driver_library.recommend(probe, [], items, limit=8) if probe else []
+        detailed = []
+        try:
+            from core.driver_match import recommend_detailed
+            detailed = recommend_detailed(probe, [], items, limit=8) if probe else []
+        except Exception:
+            detailed = []
+        hints = {}
+        for extra in detailed:
+            item = extra.get("item") or {}
+            path = str(item.get("path") or "")
+            if path:
+                hints[path] = extra
         for row in rows:
+            extra = hints.get(str(row.get("path") or "")) or {}
             matches.append({
                 "name": row.get("name") or "",
                 "path": row.get("path") or "",
                 "rel": row.get("rel") or "",
                 "kind": row.get("kind") or "",
                 "size": row.get("size") or 0,
+                "level": extra.get("level") or "",
+                "hint": extra.get("hint") or "",
+                "reason": extra.get("reason") or "",
             })
     except Exception as exc:
         library_error = str(exc)

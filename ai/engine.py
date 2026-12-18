@@ -21,11 +21,30 @@ from config import get_ai_config
 class AIEngine:
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config or get_ai_config()
+        # 可调参数（设置页 → AI 引擎 → 运行参数）。缺省值与改造前的硬编码
+        # 完全一致，因此没配过 tuning 的机器行为不变。
+        tuning = self.config.get("tuning")
+        tuning = tuning if isinstance(tuning, dict) else {}
+
+        def _num(key: str, default, low, high, cast=float):
+            try:
+                value = cast(tuning.get(key, default))
+            except (TypeError, ValueError):
+                return default
+            return max(low, min(high, value))
+
+        self.temperature: float = _num("temperature", 0.3, 0.0, 1.5)
+        self.request_timeout: int = _num("request_timeout", 90, 10, 300, int)
+        self.max_retries: int = _num("max_retries", 2, 0, 5, int)
+        self.context_messages: int = _num("context_messages", 24, 4, 64, int)
+        self.fallback: str = str(tuning.get("fallback") or "stop")
 
     # ------------------------------------------------------------------ 分析
     def analyze(self, diagnosis_data: Any, error_code: str = "",
                 experience: Any = None) -> str:
         prompt = self._build_prompt(diagnosis_data, error_code, experience)
+        if self.config.get("mode") == "desk":
+            return "当前是本机单机，不调用模型。请在对话里说明现象，程序会直接查本机。"
         if self.config.get("mode") == "cloud":
             return self._call_cloud_api(prompt)
         return self._call_ollama(prompt)
@@ -114,15 +133,19 @@ class AIEngine:
     # ------------------------------------------------------------------ 对话
     def chat(self, messages: List[Dict[str, Any]],
              tools: Optional[List[Dict[str, Any]]] = None,
-             temperature: float = 0.3) -> Dict[str, Any]:
+             temperature: Optional[float] = None) -> Dict[str, Any]:
         """多轮对话入口。
 
         返回：{"content": str, "tool_calls": list}
         云端与 Ollama 都使用 OpenAI 风格的 messages。
+        temperature 缺省时用设置页里配的值（默认 0.3，与改造前一致）。
         """
+        temp = self.temperature if temperature is None else temperature
+        if self.config.get("mode") == "desk":
+            raise RuntimeError("本机单机不调用模型")
         if self.config.get("mode") == "cloud":
-            return self._chat_cloud(messages, tools, temperature)
-        return self._chat_ollama(messages, tools, temperature)
+            return self._chat_cloud(messages, tools, temp)
+        return self._chat_ollama(messages, tools, temp)
 
     def _chat_cloud(self, messages, tools, temperature) -> Dict[str, Any]:
         if not self.config.get("api_key"):
@@ -142,7 +165,8 @@ class AIEngine:
             base + "/chat/completions",
             payload,
             {"Authorization": "Bearer " + str(self.config["api_key"])},
-            timeout=90,
+            timeout=self.request_timeout,
+            retries=self.max_retries,
         )
         choices = data.get("choices") or []
         msg = (choices[0] or {}).get("message") if choices else {}
@@ -163,7 +187,9 @@ class AIEngine:
         if tools:
             payload["tools"] = tools
         try:
-            data = self._post_json(url + "/api/chat", payload, {}, timeout=120)
+            data = self._post_json(url + "/api/chat", payload, {},
+                                   timeout=self.request_timeout,
+                                   retries=self.max_retries)
         except urllib.error.URLError as exc:
             raise RuntimeError(
                 "本地 Ollama 未运行或地址不可达（{}）。请先执行 ollama serve，"
@@ -217,6 +243,8 @@ class AIEngine:
 
     def test_connection(self) -> Tuple[bool, str]:
         mode = self.config.get("mode", "offline")
+        if mode == "desk":
+            return True, "本机单机可用，不需要 API Key，也不需要 Ollama"
         if mode == "cloud":
             key = str(self.config.get("api_key") or "").strip()
             if not key:
@@ -283,7 +311,14 @@ class AIEngine:
     @staticmethod
     def _post_json(url: str, payload: Dict[str, Any],
                    headers: Optional[Dict[str, str]] = None,
-                   timeout: int = 60) -> Dict[str, Any]:
+                   timeout: int = 60,
+                   retries: int = 2) -> Dict[str, Any]:
+        """POST 并解析 JSON。
+
+        retries 是“重试次数”（不含首次），由设置页的 max_retries 传入；
+        改造前这里写死 2，因此不传时行为不变。
+        """
+        attempt_count = max(0, int(retries))
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         head = {"Content-Type": "application/json; charset=utf-8"}
         if headers:
@@ -293,7 +328,7 @@ class AIEngine:
         import time as _time
 
         raw = ""
-        for attempt in range(3):
+        for attempt in range(attempt_count + 1):
             req = urllib.request.Request(url, data=body, headers=head, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -306,17 +341,19 @@ class AIEngine:
                 except Exception:
                     pass
                 # 4xx 多为配置/鉴权问题不重试；429/5xx 属临时问题可重试
-                if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
+                if exc.code in (429, 500, 502, 503, 504) and attempt < attempt_count:
                     _time.sleep(1.5 * (attempt + 1))
                     continue
                 raise RuntimeError("HTTP {}：{}".format(exc.code, detail or exc.reason))
             except (urllib.error.URLError, _ssl.SSLError, ConnectionError, TimeoutError) as exc:
                 # SSL UNEXPECTED_EOF / 连接重置等网络抖动：短暂退避后重试
-                if attempt < 2:
+                if attempt < attempt_count:
                     _time.sleep(1.5 * (attempt + 1))
                     continue
                 reason = getattr(exc, "reason", exc)
-                raise RuntimeError("网络/TLS 连接失败（已自动重试 3 次，请检查网络/代理或稍后重试）：{}".format(reason))
+                raise RuntimeError(
+                    "网络/TLS 连接失败（已重试 {} 次，请检查网络/代理或稍后重试）：{}"
+                    .format(attempt_count, reason))
         try:
             return json.loads(raw)
         except Exception:

@@ -797,6 +797,37 @@ def unshare_folder(share_name: str = "") -> Dict[str, Any]:
     return run_elevated_tool("unshare_scan_folder", {"share": name})
 
 
+def desk_prep() -> Dict[str, Any]:
+    """扫描到电脑：已有的目录、共享和 WIA 说明。不创建共享，不新建账户。"""
+    folder = folder_info()
+    diag = scan_diagnostics()
+    wia: Dict[str, Any] = {}
+    for item in diag.get("checks") or []:
+        if isinstance(item, dict) and item.get("name") == "WIA 扫描设备":
+            wia = {
+                "status": item.get("status") or "",
+                "detail": item.get("detail") or "",
+                "suggestion": item.get("suggestion") or "",
+            }
+            break
+    share = folder.get("share") if isinstance(folder.get("share"), dict) else {}
+    return {
+        "ok": True,
+        "output_dir": folder.get("output_dir") or "",
+        "share_name": folder.get("share_name") or "",
+        "share_exists": bool(share.get("exists")),
+        "share_path": share.get("path") or "",
+        "unc_paths": folder.get("unc_paths") or [],
+        "ips": folder.get("ips") or [],
+        "wia": wia,
+        "branch": (
+            "这是 SMB 扫描到文件夹。柯尼卡触摸屏 FTP 请改说「柯尼卡扫描通讯录」。"
+            "不新建 Windows 账户，不开放来宾，不给 Everyone 完全控制。"
+            "创建共享需要再确认，这一步只看。"
+        ),
+    }
+
+
 def prepare_folder(path: str = "") -> Dict[str, Any]:
     try:
         target = _safe_dir(path or get_scan_config().get("output_dir"))

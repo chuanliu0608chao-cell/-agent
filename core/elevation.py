@@ -235,7 +235,8 @@ def _read_out(out_file: str) -> dict:
             try:
                 os.remove(out_file)
             except Exception:
-                pass
+                # 删不掉就留在 temp 里。提权输出可能含驱动路径/共享凭据，不能静默。
+                logger.warning("清理提权输出文件失败，临时文件可能残留：%s", out_file, exc_info=True)
             return data
     except Exception as exc:
         return _failure("no_result", "读取提权结果失败：{}".format(exc))
@@ -272,7 +273,8 @@ def run_elevated_action(action_id: str) -> dict:
         if os.path.exists(out_file):
             os.remove(out_file)
     except Exception:
-        pass
+        # 旧的输出文件没清掉，本次结果可能被上一次的内容顶替 —— 必须留痕。
+        logger.warning("清理旧输出文件失败：%s", out_file, exc_info=True)
 
     launch = _launch_helper(f'--action {action_id} --out "{out_file}"')
     if not launch.get("ok"):
@@ -334,7 +336,8 @@ def run_elevated_payload(payload: dict) -> dict:
             if os.path.exists(path):
                 os.remove(path)
         except Exception:
-            pass
+            # payload 里可能带 UNC 共享凭据；删不掉就是凭据文件留在 temp。
+            logger.warning("清理提权临时文件失败，可能残留凭据：%s", path, exc_info=True)
 
     try:
         with open(payload_file, "w", encoding="utf-8") as handle:
@@ -406,7 +409,7 @@ def run_elevated_unc(host: str, share: str, driver: str, printer_name: str) -> d
         if os.path.exists(out_file):
             os.remove(out_file)
     except Exception:
-        pass
+        logger.warning("清理共享映射输出文件失败：%s", out_file, exc_info=True)
 
     arg_list = (
         f'--mode unc --host "{host}" --share "{share}" '
@@ -531,7 +534,8 @@ def run_elevated_rea(action_id: str, params: Optional[Dict[str, Any]] = None) ->
             if os.path.exists(path):
                 os.remove(path)
         except Exception:
-            pass
+            # params 里可能带共享口令；删不掉必须能在日志里看到。
+            logger.warning("清理共享参数文件失败，可能残留凭据：%s", path, exc_info=True)
 
     payload = {"action_id": action_id, "params": params, "nonce": nonce}
     try:

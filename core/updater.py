@@ -38,6 +38,24 @@ _TAG_URL = re.compile(
     r"^https://github\.com/chuanliu0608chao-cell/-agent/releases/tag/v(\d+\.\d+\.\d+)$"
 )
 _GITHUB_TIMEOUT = 8
+# 网页跳转通道单独的超时：实测抖动远大于 API（1s ~ 超过 8s），8 秒会误判。
+_GITHUB_WEB_TIMEOUT = 15
+# API 限流冷却截止（UNIX 秒）。撞过 403 后在这之前跳过 API 通道，
+# 直接走网页，避免每次启动都白交一次注定失败的请求。
+_API_COOLDOWN_UNTIL = 0.0
+
+# 同一份信息的第二个来源：GitHub REST API。
+#
+# 为什么要两条通道：`releases/latest` 靠 302 跳转取版本号，这条路径在企业代理 /
+# DNS 污染网络下会完全不可达（实测 HTTP 000，8 秒超时）；而 api.github.com 是独立
+# 域名与 CDN，同样环境下通常仍可用（实测 200，1.6 秒）。
+# 两条都失败时 check_update() 返回 ok=False 并把两边错误都带上——绝不能静默
+# 当成“已是最新”，那才是真正危险的失败形态。
+#
+# 限流：API 未认证为 60 次/小时/IP。这里有 600 秒缓存且只在启动后静默查一次，
+# 远低于限流；万一撞上 403 会自动回退到网页通道。
+GITHUB_API = "https://api.github.com/repos/chuanliu0608chao-cell/-agent/releases/latest"
+_API_TAG = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)$")
 _RELEASE_CACHE_SECONDS = 600
 _release_cache: Dict[str, Any] = {"at": 0.0, "current": "", "result": None}
 
@@ -133,18 +151,104 @@ class _StopRedirect(urllib.request.HTTPRedirectHandler):
         raise _ReleaseRedirect(urllib.request.urljoin(req.full_url, location))
 
 
-def _fetch_release_url() -> str:
-    """请求公开仓库的 latest，只取跳转到的版本页地址。"""
+def _fetch_release_api() -> str:
+    """走 GitHub REST API 取最新正式版的 tag（如 ``v5.2.3``）。
+
+    失败一律抛异常，由 ``_check_github`` 回退到网页通道，
+    这样两条通道各自的错误都能被收集后根给调用方。
+    """
     request = urllib.request.Request(
-        GITHUB_LATEST,
-        headers={"User-Agent": "PrinterAgent-Updater"},
+        GITHUB_API,
+        headers={
+            "User-Agent": "PrinterAgent-Updater",
+            "Accept": "application/vnd.github+json",
+        },
     )
-    opener = urllib.request.build_opener(_StopRedirect)
     try:
-        with opener.open(request, timeout=_GITHUB_TIMEOUT) as response:
-            return str(response.geturl() or "")
-    except _ReleaseRedirect as found:
-        return found.url
+        with urllib.request.urlopen(request, timeout=_GITHUB_TIMEOUT) as response:
+            raw = response.read(256 * 1024).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            # 未认证额度是 60 次/小时/IP，而且是**出口 IP 级共享**的 ——
+            # 同一公司的几十台机器、同一栋楼的公共网络很容易一起撞满。
+            # 撞上后继续每 10 分钟重试一次毫无意义，所以记一个冷却窗口。
+            _api_cool_down(exc)
+            raise RuntimeError("接口通道被限流（403）") from exc
+        raise
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise RuntimeError("GitHub API 返回的不是对象")
+    tag = str(payload.get("tag_name") or "").strip()
+    if not tag:
+        # 私有 / 不存在的仓库会返回 {"message": "Not Found"}
+        raise RuntimeError("GitHub API 未返回 tag_name")
+    return tag
+
+
+def _api_cool_down(exc: Exception) -> None:
+    """记下 API 通道的冷却截止时间（读 X-RateLimit-Reset，读不到就用 10 分钟）。"""
+    global _API_COOLDOWN_UNTIL
+    until = time.time() + 600
+    headers = getattr(exc, "headers", None)
+    try:
+        reset = headers.get("X-RateLimit-Reset") if headers else None
+        if reset:
+            # reset 是 UNIX 秒；只接受合理范围（未来 1 小时以内）
+            value = float(reset)
+            now = time.time()
+            if now < value < now + 3600:
+                until = value + 30  # 加 30 秒余量，避免刚好卡在边界
+    except Exception:
+        pass
+    _API_COOLDOWN_UNTIL = until
+
+
+def _parse_api_tag(current: str, tag: str) -> Dict[str, Any]:
+    """把 API 的 tag 转成与网页通道同构的结果。"""
+    match = _API_TAG.match(str(tag or "").strip())
+    if not match:
+        raise RuntimeError("公开版本号无法识别：{}".format(tag))
+    latest = "{}.{}.{}".format(*match.groups())
+    newer = _version_tuple(latest) > _version_tuple(current)
+    result: Dict[str, Any] = {
+        "ok": True,
+        "current": current,
+        "latest": latest,
+        "update_available": newer,
+        "notes": "",
+        "source": "github",
+        # api / web：告诉调用方这次是哪条通道取到的，便于现场判断网络状况
+        "channel": "api",
+    }
+    if newer:
+        # 发布页始终用 github.com 拼：即使这里网页不通，用户手动打开也能看说明。
+        result["page_url"] = GITHUB_PAGE.format(version=latest)
+    return result
+
+
+def _fetch_release_url() -> str:
+    """请求公开仓库的 latest，只取跳转到的版本页地址。
+
+    单独给更长超时 + 一次重试：这条路径实测速度抖动很大（1 秒 ~ 超过 8 秒），
+    沿用 API 通道的 8 秒会把“慢”误判成“不可达”。
+    """
+    last: Optional[Exception] = None
+    for attempt in range(2):
+        request = urllib.request.Request(
+            GITHUB_LATEST,
+            headers={"User-Agent": "PrinterAgent-Updater"},
+        )
+        opener = urllib.request.build_opener(_StopRedirect)
+        try:
+            with opener.open(request, timeout=_GITHUB_WEB_TIMEOUT) as response:
+                return str(response.geturl() or "")
+        except _ReleaseRedirect as found:
+            return found.url
+        except Exception as exc:  # noqa: BLE001 - 抖一次不算失败
+            last = exc
+            if attempt == 0:
+                time.sleep(1.0)
+    raise RuntimeError("网页通道请求失败：{}".format(last))
 
 
 def _parse_release_url(current: str, url: str) -> Dict[str, Any]:
@@ -160,6 +264,7 @@ def _parse_release_url(current: str, url: str) -> Dict[str, Any]:
         "update_available": newer,
         "notes": "",
         "source": "github",
+        "channel": "web",
     }
     # 发布页按版本号拼出。跳转地址对不上这个格式就整次作废。
     if newer:
@@ -167,7 +272,22 @@ def _parse_release_url(current: str, url: str) -> Dict[str, Any]:
     return result
 
 
+def _remember_release(current: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    """成功结果写缓存（按 current + 时间窗），避免启动时反复请求。"""
+    if result.get("ok"):
+        _release_cache["at"] = time.time()
+        _release_cache["current"] = current
+        _release_cache["result"] = dict(result)
+    return result
+
+
 def _check_github(current: str) -> Dict[str, Any]:
+    """双通道取公开仓库版本：**REST API 优先，网页跳转兜底**。
+
+    两条通道都失败时把各自错误合并抛出，由 check_update() 转成 ok=False。
+    这比原来的「单通道失败就整次作废」有用：现场能直接看出是 API 被限流
+    还是网页被墙，而不是笼统的“更新检查失败”。
+    """
     now = time.time()
     cached = _release_cache.get("result")
     if (
@@ -176,12 +296,25 @@ def _check_github(current: str) -> Dict[str, Any]:
         and now - float(_release_cache.get("at") or 0) < _RELEASE_CACHE_SECONDS
     ):
         return dict(cached)
-    result = _parse_release_url(current, _fetch_release_url())
-    if result.get("ok"):
-        _release_cache["at"] = now
-        _release_cache["current"] = current
-        _release_cache["result"] = dict(result)
-    return result
+
+    errors: List[str] = []
+    # 通道 1：REST API（不依赖 github.com 可达）
+    # 冷却期内跳过：撞过 403 后重试只会再吃一次 403，白白拖慢启动。
+    if time.time() >= _API_COOLDOWN_UNTIL:
+        try:
+            return _remember_release(current, _parse_api_tag(current, _fetch_release_api()))
+        except Exception as exc:  # noqa: BLE001 - 任何失败都该回退，不该中断检查
+            errors.append("接口通道: {}".format(exc))
+    else:
+        errors.append("接口通道: 限流冷却中，已跳过")
+
+    # 通道 2：网页跳转（原实现；API 不可用时仍有救）
+    try:
+        return _remember_release(current, _parse_release_url(current, _fetch_release_url()))
+    except Exception as exc:  # noqa: BLE001
+        errors.append("网页通道: {}".format(exc))
+
+    raise RuntimeError("获取公开版本失败（{}）".format("；".join(errors)))
 
 
 def _check_manifest(current: str, url: str) -> Dict[str, Any]:

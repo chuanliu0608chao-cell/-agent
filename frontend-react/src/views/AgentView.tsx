@@ -2,22 +2,20 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowUp,
-  BrainCircuit,
   Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  Clock3,
-  Cloud,
-  HardDrive,
   Plus,
   Sparkles,
   Square,
   Wrench,
 } from 'lucide-react'
 import * as api from '../lib/api'
+import { DESK_QUICK } from '../deskCatalog'
 import { cn, msg, nowTime, useBridgeReady } from '../lib/utils'
 import { useAppStore } from '../store/app'
+import { DeskBoard } from '../components/DeskBoard'
 import { Markdown } from '../components/Markdown'
 import { Button, Chip, IconButton, Input, Modal, RiskChip } from '../components/ui'
 
@@ -46,12 +44,13 @@ interface Row {
   time: string
 }
 
-const SUGGESTIONS = [
-  { icon: 'printer', title: '新电脑，装一批必装软件', prompt: '这台新电脑需要安装常用软件。先看本机软件库，没有的再用官网链接。' },
-  { icon: 'gauge', title: '把桌面和下载改到 D 盘', prompt: '把桌面、文档、下载的默认位置改到 D 盘，给 C 盘省空间。先看现在在哪，再动手，不要删原来的文件。' },
-  { icon: 'alert', title: '共享打印机报错', prompt: '办公室共享打印机连不上，报错。先查共享服务和错误码，再按白名单修复。' },
-  { icon: 'pulse', title: '连接办公室的惠普 1020', prompt: '我需要连接我们办公室的惠普 1020 打印机。先扫描本机和软件库里的驱动，再安装或映射共享。' },
-]
+/** 后端通过 evaluate_js 推过来的智能体事件（见 _bridge_impl.py 的 _agent_push） */
+interface AgentPushMessage {
+  run_id: string
+  /** 事件在本次运行事件列表里的下标，用来与 agent_poll 的 cursor 对齐 */
+  seq: number
+  event: api.AgentEvent
+}
 
 const RISK_LABEL: Record<string, string> = { low: '低风险', medium: '中风险', high: '高风险' }
 
@@ -78,6 +77,11 @@ export function AgentView() {
   const [confirmError, setConfirmError] = useState('')
   const [historyMode, setHistoryMode] = useState(false)
   const [env, setEnv] = useState<api.EnvCheckResult | null>(null)
+  const [desk, setDesk] = useState(false)
+  const [modeError, setModeError] = useState('')
+  const [switching, setSwitching] = useState(false)
+  const [picked, setPicked] = useState('queue')
+  const [resultFrom, setResultFrom] = useState(0)
   const ready = useBridgeReady()
 
   const seq = useRef(rows.reduce((max, row) => Math.max(max, row.id), 0))
@@ -88,6 +92,8 @@ export function AgentView() {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const firstTick = useRef(true)
   const lastSession = useRef('')
+  const deskSynced = useRef(false)
+  const envTicket = useRef(0)
 
   const push = useCallback((row: Omit<Row, 'id' | 'time'>) => {
     seq.current += 1
@@ -118,10 +124,24 @@ export function AgentView() {
 
   useEffect(() => {
     if (!ready) return
+    const ticket = ++envTicket.current
     // AI 是否真的能用（云端有无 Key / Ollama 是否跑着）：配置不对时先把问题说清楚。
     api.envCheck(false)
-      .then((res) => setEnv(res.ok ? res : null))
-      .catch(() => setEnv(null))
+      .then((res) => {
+        if (ticket !== envTicket.current) return
+        if (!res.ok) {
+          setEnv(null)
+          return
+        }
+        setEnv(res)
+        const onDesk = res.ai?.mode === 'desk'
+        setDesk(onDesk)
+        if (onDesk && !deskSynced.current) setResultFrom(seq.current)
+        deskSynced.current = true
+      })
+      .catch(() => {
+        if (ticket === envTicket.current) setEnv(null)
+      })
   }, [ready, location.pathname])
 
   // 归档 + 新对话
@@ -282,8 +302,27 @@ export function AgentView() {
     inputRef.current?.focus()
   }, [])
 
-  const pollLoop = useCallback(
-    async (id: string) => {
+  /**
+   * 兜底轮询间隔。
+   *
+   * 原来固定 400ms 拉一次：一次对话下来几十次跨进程 RPC，而且每次都全量
+   * 重渲染所有消息。现在后端会把事件主动推过来（window.__paAgentOnEvent），
+   * 轮询只负责「推送没到」时的兜底，所以间隔放大到 5 秒。
+   *
+   * 接收端逻辑：只要还在持续收到推送，就一直把兜底计时器往后推，实际上
+   * 一条都不会拉；一旦推送链路断了（evaluate_js 失败、页面重载），最多
+   * 5 秒后自动恢复成原来的轮询，不会卡死。
+   */
+  const POLL_FALLBACK_MS = 5000
+
+  /** 拉一次；返回是否已结束。推送与兜底轮询共用，保证 cursor 只有一个推进者。 */
+  const pollingRef = useRef(false)
+  const pollOnce = useCallback(
+    async (id: string): Promise<'done' | 'running'> => {
+      // 防重入：多条超前推送会各自触发补齐，并发推进 cursor 会丢事件。
+      // 已在拉的时候直接返回，让当前这次拉完成后再说。
+      if (pollingRef.current) return 'running'
+      pollingRef.current = true
       try {
         const res = await api.agentPoll(id, cursor.current)
         if (!res.ok) throw new Error(res.error || '读取智能体状态失败')
@@ -293,17 +332,73 @@ export function AgentView() {
         if (res.done) {
           setPending(null)
           finish()
-          return
+          return 'done'
         }
+        return 'running'
+      } finally {
+        pollingRef.current = false
+      }
+    },
+    [handleEvent, finish, scrollBottom],
+  )
+
+  const pollLoop = useCallback(
+    async (id: string) => {
+      try {
+        if ((await pollOnce(id)) === 'done') return
       } catch (err) {
         push({ kind: 'error', content: msg(err) })
         finish()
         return
       }
-      timer.current = setTimeout(() => pollLoop(id), 400)
+      timer.current = setTimeout(() => pollLoop(id), POLL_FALLBACK_MS)
     },
-    [handleEvent, finish, push, scrollBottom],
+    [pollOnce, push, finish],
   )
+
+  /** 有推送到达就把兜底计时器往后推，减少无谓的拉取 */
+  const deferFallback = useCallback(
+    (id: string) => {
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(() => pollLoop(id), POLL_FALLBACK_MS)
+    },
+    [pollLoop],
+  )
+
+  // 推送处理要读最新的 cursor / runId / handleEvent，用 ref 转发避免闭包过期。
+  const pushRef = useRef<(message: AgentPushMessage) => void>(() => {})
+  pushRef.current = (message: AgentPushMessage) => {
+    if (!message || !message.run_id) return
+    // 旧会话的推送：切会话后上一轮可能还在收尾，直接丢弃
+    if (message.run_id !== runId.current) return
+    if (message.seq < cursor.current) return
+    if (message.seq > cursor.current) {
+      // 漏了事件（比如页面刚重载）：立即拉一次把中间的补齐，不直接跳着处理
+      void pollOnce(message.run_id).catch(() => {})
+      return
+    }
+    cursor.current = message.seq + 1
+    handleEvent(message.event)
+    scrollBottom()
+    // done 事件只是“跑完了”的通知，完成状态以 poll 的 done 字段为准：
+    // 立即拉一次做确认，避免把后续收尾事件漏掉。
+    if (message.event?.type === 'done') {
+      void pollOnce(message.run_id).catch(() => {})
+      return
+    }
+    deferFallback(message.run_id)
+  }
+
+  // 注册后端 evaluate_js 要调用的全局入口。
+  // 用 ref 转发：注册只做一次，但每次渲染都能拿到最新的处理逻辑。
+  useEffect(() => {
+    const handler = (message: AgentPushMessage) => pushRef.current(message)
+    const holder = window as unknown as { __paAgentOnEvent?: typeof handler }
+    holder.__paAgentOnEvent = handler
+    return () => {
+      if (holder.__paAgentOnEvent === handler) delete holder.__paAgentOnEvent
+    }
+  }, [])
 
   const aiReady = env ? Boolean(env.ai?.ready) : true
 
@@ -373,6 +468,41 @@ export function AgentView() {
     [pending, typed],
   )
 
+  const useDesk = useCallback(async (next: boolean) => {
+    if (busy || switching) return
+    setModeError('')
+    setSwitching(true)
+    envTicket.current += 1
+    try {
+      if (next) {
+        const cfg = await api.getAiConfig().catch(() => null)
+        const current = cfg?.ok ? cfg.config.mode : env?.ai?.mode || 'offline'
+        if (current !== 'desk') localStorage.setItem('pa_mode_before_desk', current)
+        const saved = await api.saveAiConfig({ mode: 'desk' })
+        if (!saved.ok) throw new Error(saved.error || '切换失败')
+        setResultFrom(seq.current)
+        setDesk(true)
+      } else {
+        const back = localStorage.getItem('pa_mode_before_desk') || 'offline'
+        const mode = back === 'cloud' || back === 'offline' ? back : 'offline'
+        const saved = await api.saveAiConfig({ mode })
+        if (!saved.ok) throw new Error(saved.error || '切换失败')
+        setDesk(false)
+      }
+      const res = await api.envCheck(true).catch(() => null)
+      if (res?.ok) setEnv(res)
+    } catch (err) {
+      setModeError(msg(err))
+    } finally {
+      setSwitching(false)
+    }
+  }, [busy, switching, env?.ai?.mode])
+
+  const runDesk = useCallback((prompt: string) => {
+    if (prompt !== '开始清理') setResultFrom(seq.current)
+    void send(prompt)
+  }, [send])
+
   const stop = useCallback(async () => {
     if (runId.current) await api.agentCancel(runId.current).catch(() => null)
     setPending(null)
@@ -386,50 +516,81 @@ export function AgentView() {
   }, [])
 
   const empty = rows.length === 0
+  const boardRows = rows.filter((row) => row.id > resultFrom && row.kind !== 'user')
 
   return (
     <div className="flex h-full flex-col">
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
+        <div className="flex rounded-full border border-line bg-bg p-0.5">
+          <button
+            type="button"
+            disabled={busy || switching}
+            onClick={() => void useDesk(false)}
+            className={cn('rounded-full px-3 py-1 text-[12px]', !desk ? 'bg-card font-medium text-ink shadow-soft' : 'text-muted')}
+          >
+            对话
+          </button>
+          <button
+            type="button"
+            disabled={busy || switching}
+            onClick={() => void useDesk(true)}
+            className={cn('rounded-full px-3 py-1 text-[12px]', desk ? 'bg-accent font-medium text-white' : 'text-muted')}
+          >
+            本机单机
+          </button>
+        </div>
+        <span className="truncate text-[11px] text-muted">
+          {desk ? '勾选问题后开始诊断。扫描不改系统。' : '直接说现象。要按问题勾选，切到本机单机。'}
+        </span>
+      </div>
+      {modeError ? <p className="shrink-0 px-4 py-2 text-[12px] text-bad">{modeError}</p> : null}
+      {desk ? (
+        <DeskBoard
+          selectedId={picked}
+          onSelect={setPicked}
+          busy={busy}
+          thinking={thinking}
+          hasResult={boardRows.length > 0}
+          scrollerRef={scrollRef}
+          onRun={runDesk}
+          onStop={() => void stop()}
+        >
+          {boardRows.map((row) => (
+            <div key={row.id}>
+              {row.kind === 'assistant' ? (
+                <div className="rounded-2xl border border-line bg-card px-4 py-3">
+                  <Markdown text={row.content || ''} />
+                </div>
+              ) : null}
+              {row.kind === 'error' ? (
+                <div className="rounded-xl border border-bad/30 bg-bad/5 px-3 py-2 text-xs leading-relaxed text-bad">{row.content}</div>
+              ) : null}
+              {row.kind === 'tool' && row.tool ? <ToolCard row={row} setRows={setRows} /> : null}
+            </div>
+          ))}
+        </DeskBoard>
+      ) : (
+      <>
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-5 py-8">
-          {env && env.ai && !env.ai.ready ? (
+          {env?.ai && !env.ai.ready ? (
             <div className="mb-5 rounded-2xl border border-warn/30 bg-warn/[0.07] p-4">
               <div className="flex items-start gap-2.5">
                 <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-warn/15 text-warn">
                   <CircleAlert size={15} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-ink">还差一步：选一个 AI 后端</div>
+                  <div className="text-[13px] font-medium text-ink">这台电脑先用本机单机</div>
                   <div className="mt-1 text-[11.5px] leading-relaxed text-muted">
-                    当前{env.ai.message}。换电脑后配置不会自动带过来，二选一填一次就行，之后随 U 盘走。
+                    {env.ai.message || '没有可用的 API Key'}。直接说现象即可。云端 Key 和 Ollama 可以以后再配。
                   </div>
                 </div>
               </div>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                <button
-                  onClick={() => navigate('/settings', { state: { section: 'cloud' } })}
-                  className="group flex items-start gap-2.5 rounded-xl border border-line bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-soft"
-                >
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
-                    <Cloud size={15} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[12.5px] font-medium text-ink">用云端 API Key</span>
-                    <span className="mt-0.5 block text-[11px] text-muted">填一次密钥，联网即用，不占本机算力</span>
-                  </span>
-                </button>
-                <button
-                  onClick={() => navigate('/settings', { state: { section: 'ollama' } })}
-                  className="group flex items-start gap-2.5 rounded-xl border border-line bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-soft"
-                >
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sky-500/10 text-sky-500">
-                    <HardDrive size={15} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[12.5px] font-medium text-ink">用本机 Ollama</span>
-                    <span className="mt-0.5 block text-[11px] text-muted">本机运行，需要已经安装并启动 Ollama</span>
-                  </span>
-                </button>
-              </div>
+            </div>
+          ) : env?.ai?.fallback ? (
+            <div className="mb-5 rounded-2xl border border-line bg-card/70 px-4 py-3 text-[12px] leading-relaxed text-muted">
+              {env.ai.message || '这台电脑没有可用的 API Key，对话走本机单机。'}
+              云端和 Ollama 可以以后再配。
             </div>
           ) : null}
           {empty ? (
@@ -446,29 +607,8 @@ export function AgentView() {
 
               <h2 className="mt-8 text-3xl font-semibold tracking-tight text-ink">今天要处理什么？</h2>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-                打印机、共享、驱动、蓝屏、网络、系统卡顿都可以直接说。智能体会先读本机证据，涉及变更时会先让你确认。
+                本机单机按下面这些话查电脑，点一条就发出去。换个说法只要还带着同样的词，也能认出来。清理结果出来后，回复「开始清理」才会删。自由闲聊要另配云端或 Ollama。
               </p>
-
-              <div className="mt-7 grid gap-3 sm:grid-cols-2">
-                {SUGGESTIONS.map((item) => (
-                  <button
-                    key={item.title}
-                    onClick={() => {
-                      setInput(item.prompt)
-                      inputRef.current?.focus()
-                    }}
-                    className="group flex items-start gap-3 rounded-2xl border border-line bg-card p-4 text-left shadow-soft transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-lift"
-                  >
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
-                      {item.icon === 'printer' ? <Wrench size={16} /> : item.icon === 'alert' ? <CircleAlert size={16} /> : item.icon === 'pulse' ? <BrainCircuit size={16} /> : <Clock3 size={16} />}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-[13px] font-medium text-ink">{item.title}</span>
-                      <span className="mt-1 block text-[11px] text-muted">点击填入问题</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
             </div>
           ) : (
             <div className="space-y-5">
@@ -526,6 +666,33 @@ export function AgentView() {
 
       <div className="shrink-0 border-t border-line bg-panel/60 px-4 py-4 backdrop-blur-xl">
         <div className="mx-auto w-full max-w-3xl">
+          <div className="mb-2 flex items-center gap-2 px-1">
+            <span className="text-[11px] font-medium text-ink">快捷指令</span>
+            <span className="truncate text-[10px] text-muted">
+              {env?.ai?.effective === 'desk' || env?.ai?.mode === 'desk' || env?.ai?.fallback
+                ? '本机单机会滚着这些话，点一条就查这台电脑'
+                : '点一条就发送，也可以自己写'}
+            </span>
+          </div>
+          <div className="quick-rail mb-2" aria-label="快捷指令">
+            <div className="quick-rail-track">
+              {[0, 1].flatMap((copy) =>
+                DESK_QUICK.map((item) => (
+                  <button
+                    key={`${copy}-${item.label}`}
+                    type="button"
+                    disabled={busy}
+                    aria-hidden={copy === 1 || undefined}
+                    tabIndex={copy === 1 ? -1 : 0}
+                    onClick={() => void send(item.prompt)}
+                    className="shrink-0 rounded-full border border-line bg-card px-3 py-1 text-[12px] text-ink transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-40"
+                  >
+                    {item.label}
+                  </button>
+                )),
+              )}
+            </div>
+          </div>
           <div className="rounded-2xl border border-line bg-card p-2 shadow-lift transition-colors focus-within:border-accent/50">
             <textarea
               ref={inputRef}
@@ -568,6 +735,8 @@ export function AgentView() {
           </div>
         </div>
       </div>
+      </>
+      )}
 
       <Modal
         open={Boolean(pending)}

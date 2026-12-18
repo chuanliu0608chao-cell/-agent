@@ -301,6 +301,26 @@ export interface AiConfig {
   has_key?: boolean
 }
 
+/**
+ * AI 能力参数。原先硬编码在 ai/engine.py（温度 0.3、超时 90s、重试 2 次）
+ * 和 ai/agent.py（无窗口上限、无降级），现在由设置页维护、后端读取生效。
+ */
+export interface AiTuning {
+  temperature: number
+  context_messages: number
+  request_timeout: number
+  max_retries: number
+  fallback: 'stop' | 'ollama'
+}
+
+export function getAiTuning() {
+  return call<{ ok: boolean; tuning: AiTuning; error?: string; locked?: boolean }>('get_ai_tuning')
+}
+
+export function saveAiTuning(data: Partial<AiTuning>) {
+  return call<{ ok: boolean; tuning?: AiTuning; error?: string; locked?: boolean }>('save_ai_tuning', data)
+}
+
 export function getAiConfig() {
   return call<{ ok: boolean; config: AiConfig; error?: string; locked?: boolean }>('get_ai_config')
 }
@@ -1930,6 +1950,8 @@ export function systemInfo() {
     ai_mode?: string
     role?: string
     version?: string
+    /** Bridge 实现来源：'source' 正常；'bytecode' 说明源码加载失败已回退 */
+    bridge_impl?: 'source' | 'bytecode' | string
     error?: string
   }>('system_info')
 }
@@ -2566,11 +2588,21 @@ export interface AgentChatResult {
 export interface AgentStatusResult {
   ok: boolean
   mode?: string
+  effective?: string
   model?: string
   has_key?: boolean
   running?: boolean
   tools?: number
   error?: string
+}
+
+/** 顶栏用的路由名。没 Key、也没配成本机单机时，不显示成「未就绪」。 */
+export function routeLabel(status?: { ok?: boolean; mode?: string; effective?: string; model?: string; has_key?: boolean } | null): string {
+  if (!status?.ok) return 'AI 未就绪'
+  const effective = status.effective || (status.mode === 'desk' || (status.mode === 'cloud' && !status.has_key) ? 'desk' : status.mode)
+  if (effective === 'desk') return '本机单机'
+  if (status.mode === 'cloud') return `云端 · ${status.model || '未配置'}`
+  return `本地 · ${status.model || '未配置'}`
 }
 
 export interface AgentEvent {
@@ -2662,6 +2694,8 @@ export interface UpdateCheckResult {
   update_available?: boolean
   notes?: string
   source?: string
+  /** 'api' = REST 接口；'web' = 网页跳转兜底。仅在 source 为 github 时有值 */
+  channel?: 'api' | 'web' | string
   page_url?: string
   manifest?: Record<string, unknown>
   error?: string
@@ -2757,8 +2791,10 @@ export interface EnvCheckResult {
   webview2?: { available: boolean; detail: string; dir?: string }
   ai?: {
     mode: string
+    effective?: string
     model: string
     ready: boolean
+    fallback?: boolean
     message: string
     hint?: string
     has_key?: boolean
@@ -2852,4 +2888,29 @@ export function docOpenOutput(path: string) {
 
 export function openDataFolder() {
   return call<{ ok: boolean; path?: string; error?: string }>('open_data_folder')
+}
+
+// ------------------------------------------------------------------ 前端错误上报
+/** 前端异常详情。字段名对应 bridge.py 的 log_frontend_error 解析。 */
+export interface FrontendErrorPayload {
+  message: string
+  stack?: string
+  component_stack?: string
+  /** hash 路由，用于定位是哪个视图崩的 */
+  route?: string
+  ua?: string
+  /** render = ErrorBoundary 捕获；window.error / unhandledrejection 是全局兜底 */
+  kind?: 'render' | 'window.error' | 'unhandledrejection' | string
+}
+
+/**
+ * 把前端异常写进后端 app.log。
+ * 后端做了限流（同一信息 60s 内最多 5 条），前端不用自己防重。
+ */
+export function logFrontendError(payload: FrontendErrorPayload) {
+  return call<{ ok: boolean; throttled?: boolean }>('log_frontend_error', payload)
+}
+
+export function openLogDir() {
+  return call<{ ok: boolean; path?: string; error?: string }>('open_log_dir')
 }

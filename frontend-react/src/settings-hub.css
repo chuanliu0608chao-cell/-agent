@@ -1,0 +1,412 @@
+/* ============================================================
+   settings-hub.css —— Motrix 式「设置总览」网格
+   ------------------------------------------------------------
+   对照 Motrix 2.6.1 设置页实测值：
+     列数      ≥600px 3 列 / ≥400px 2 列 / 否则 1 列（原版用容器查询）
+     单元格   padding 22px 24px，min-height 170px（3 列）/132px（2 列）
+     分隔线   0.5px，颜色 白 ~8%，只画在格子内侧，不画外框
+     图标     48px 透明 3D 图，垂直居中偏上
+     文案     标题 15px/600，描述 12px、行高 1.55、muted
+   依赖：tokens.css 或你项目里的 index.css（--bg/--text/--muted/--line/--accent）
+   ============================================================ */
+
+.settings-page {
+  padding: 0 0 28px;
+}
+
+/* ---------- 页头 ---------- */
+.settings-page__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px 16px;
+  border-bottom: 0.5px solid rgb(var(--text) / 0.08);
+}
+
+.settings-page__title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  color: rgb(var(--text));
+}
+
+.settings-page__hint {
+  font-size: 11.5px;
+  color: rgb(var(--muted));
+}
+
+/* ---------- 网格 ---------- */
+.settings-hub {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+
+.settings-hub__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  width: 100%;
+  padding: 18px 20px;
+  min-height: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 0.5px solid rgb(var(--text) / 0.08);
+  border-radius: 0;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.18s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.settings-hub__item:last-child {
+  border-bottom: 0;
+}
+
+.settings-hub__item:hover {
+  background: rgb(var(--text) / 0.03);
+}
+
+.settings-hub__item:active {
+  background: rgb(var(--text) / 0.055);
+}
+
+.settings-hub__item:focus-visible {
+  outline: 2px solid rgb(var(--accent) / 0.7);
+  outline-offset: -2px;
+}
+
+.settings-hub__item--muted {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.settings-hub__icon {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  flex: none;
+  /* 3D 图自带柔和阴影，不要额外加 filter: drop-shadow，会糊 */
+  transition: transform 0.18s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.settings-hub__item:hover .settings-hub__icon {
+  transform: translateY(-1px) scale(1.03);
+}
+
+.settings-hub__title {
+  margin-top: 24px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: rgb(var(--text));
+}
+
+.settings-hub__desc {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgb(var(--muted));
+}
+
+/* 状态点：AI 引擎已配置 / 未配置 */
+.settings-hub__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+  font-size: 10.5px;
+  color: rgb(var(--muted));
+  white-space: nowrap;
+}
+
+.settings-hub__badge i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgb(var(--ok));
+  display: block;
+}
+
+.settings-hub__badge[data-state='off'] i {
+  background: rgb(var(--warn));
+}
+
+/* ---------- 断点：2 列 / 3 列 ---------- */
+@media (min-width: 400px) {
+  .settings-hub {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .settings-hub__item {
+    min-height: 132px;
+    padding: 20px 22px;
+    border-right: 0.5px solid rgb(var(--text) / 0.08);
+  }
+  .settings-hub__item:nth-child(2n) {
+    border-right: 0;
+  }
+  .settings-hub__item:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+  .settings-hub__icon {
+    width: 42px;
+    height: 42px;
+  }
+  .settings-hub__title {
+    margin-top: 16px;
+  }
+}
+
+@media (min-width: 600px) {
+  .settings-hub {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .settings-hub__item {
+    min-height: 170px;
+    padding: 22px 28px;
+  }
+  .settings-hub__icon {
+    width: 48px;
+    height: 48px;
+  }
+  .settings-hub__title {
+    margin-top: 26px;
+  }
+  /* 2 列时的重置 */
+  .settings-hub__item:nth-child(2n) {
+    border-right: 0.5px solid rgb(var(--text) / 0.08);
+  }
+  .settings-hub__item:nth-last-child(-n + 2) {
+    border-bottom: 0.5px solid rgb(var(--text) / 0.08);
+  }
+  /* 3 列规则 */
+  .settings-hub__item:nth-child(3n) {
+    border-right: 0;
+  }
+  .settings-hub__item:nth-last-child(-n + 3) {
+    border-bottom: 0;
+  }
+  .settings-hub__icon {
+    width: 46px;
+    height: 46px;
+  }
+  .settings-hub__title {
+    margin-top: 24px;
+  }
+}
+
+/* ---------- 跳转后的目标区高亮 ---------- */
+.settings-anchor {
+  scroll-margin-top: 16px;
+}
+
+.settings-flash {
+  animation: settings-flash 1.1s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@keyframes settings-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgb(var(--accent) / 0.55);
+    border-color: rgb(var(--accent) / 0.55);
+  }
+  60% {
+    box-shadow: 0 0 0 3px rgb(var(--accent) / 0.12);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(var(--accent) / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-hub__item,
+  .settings-hub__icon {
+    transition: none;
+  }
+  .settings-flash {
+    animation: none;
+  }
+}
+/* ---------- 参数面板：温度滑块 ---------- */
+/* 原生 range 在深/浅两套主题下默认样式差很多，这里统一成细轨道 + 圆点拇指 */
+.range-accent {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.range-accent:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.range-accent::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  /* 左半段按 --fill 填主色（组件里按当前值算百分比），未填部分用描边色 */
+  background: linear-gradient(
+    to right,
+    rgb(var(--accent)) var(--fill, 0%),
+    rgb(var(--text) / 0.14) var(--fill, 0%)
+  );
+}
+
+.range-accent::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: rgb(var(--accent));
+  border: 2px solid rgb(var(--card));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+}
+
+.range-accent:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid rgb(var(--accent) / 0.45);
+  outline-offset: 2px;
+}
+
+/* ---------- 二级页返回条 ---------- */
+.settings-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  font-size: 11px;
+  color: rgb(var(--muted));
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: color 0.18s ease;
+}
+
+.settings-back:hover {
+  color: rgb(var(--text));
+}
+
+/* ============================================================
+   提权记录时间轴（components/AuditTimeline.tsx）
+   ------------------------------------------------------------
+   竖轨用 1px 描边色，圆点靠 box-shadow 做一圈「挖空」效果，
+   这样不用给每个点单独铺卡面也能压住底线。
+   ============================================================ */
+.audit-timeline {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+.audit-day + .audit-day {
+  margin-top: 14px;
+}
+.audit-day__label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 0 4px;
+  padding: 2px 0 3px;
+  background: rgb(var(--card));
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgb(var(--muted));
+}
+.audit-list {
+  position: relative;
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+}
+.audit-list::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  bottom: 4px;
+  width: 1px;
+  /* 用 16% 的文字色而不是描边色：--line 在深色卡面上几乎看不见 */
+  background: rgb(var(--text) / 0.22);
+}
+.audit-item {
+  position: relative;
+  padding: 5px 0 6px;
+}
+.audit-item::before {
+  content: '';
+  position: absolute;
+  left: -20px;
+  top: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--ok));
+  box-shadow: 0 0 0 3px rgb(var(--card));
+}
+.audit-item--fail::before {
+  background: rgb(var(--bad));
+}
+.audit-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.audit-item__time {
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+  color: rgb(var(--muted));
+  font-variant-numeric: tabular-nums;
+}
+.audit-item__action {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgb(var(--text));
+}
+.audit-item__meta {
+  font-size: 10px;
+  color: rgb(var(--muted));
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(var(--text) / 0.06);
+}
+.audit-item__target {
+  margin: 2px 0 0;
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: 10px;
+  line-height: 1.5;
+  color: rgb(var(--muted));
+  word-break: break-all;
+}
+.audit-item__error {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  /* 左侧实色条：小字号的纯色块在深底上很难扫到，加一条竖条能立刻定位 */
+  border-left: 2px solid rgb(var(--bad));
+  background: rgb(var(--bad) / 0.12);
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgb(var(--bad));
+  word-break: break-word;
+}
+.audit-item__code {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgb(var(--bad) / 0.16);
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: 9.5px;
+}
+.audit-item__detail {
+  margin: 3px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: rgb(var(--muted));
+  word-break: break-word;
+}

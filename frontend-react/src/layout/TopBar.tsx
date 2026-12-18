@@ -84,10 +84,8 @@ export function TopBar() {
     }
   }, [ready, location.pathname])
 
-  const aiReady = Boolean(ai?.ok && (ai.mode !== 'cloud' || ai.has_key))
-  const modelLabel = ai?.ok
-    ? `${ai.mode === 'cloud' ? '云端' : '本地'} · ${ai.model || '未配置'}`
-    : 'AI 未就绪'
+  const aiReady = Boolean(ai?.ok && (ai.effective === 'desk' || ai.mode === 'desk' || ai.mode !== 'cloud' || ai.has_key))
+  const modelLabel = api.routeLabel(ai)
 
   const isActive = (to: string) =>
     to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
