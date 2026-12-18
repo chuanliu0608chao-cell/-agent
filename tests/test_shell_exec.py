@@ -35,6 +35,8 @@ DENY_CASES = [
     "del /s /q C:\\*",
     "Remove-Item -Recurse C:\\Program Files\\App",
     "Remove-Item -Recurse C:\\Users",
+    "Remove-Item -Recurse C:\\Users\\Public",
+    "Remove-Item -Recurse C:\\Users\\*",
     # 注册表
     "reg delete HKLM\\SYSTEM /f",
     "reg delete HKCR /f",

@@ -137,7 +137,8 @@ def test_make_only_for_cloud():
 # ── 智能体集成 ────────────────────────────────────────────
 
 class _Engine:
-    config = {"mode": "cloud"}
+    # 云端且有钥匙才走模型。空钥匙会被路由到本机单机，脱敏测不到出网。
+    config = {"mode": "cloud", "api_key": "pytest-cloud-placeholder"}
 
     def __init__(self):
         self.seen = []
@@ -225,6 +226,7 @@ def test_offline_mode_no_redaction(monkeypatch):
     class Local(_Engine):
         config = {"mode": "offline"}
 
+    monkeypatch.setattr(Agent, "_ollama_ready", lambda self, cfg: True)
     engine, ui = Local(), _UI()
     original = TOOL_INDEX["printer_list"].handler
     monkeypatch.setattr(TOOL_INDEX["printer_list"], "handler",

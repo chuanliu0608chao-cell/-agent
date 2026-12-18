@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(5, 2, 4, 0),
-    prodvers=(5, 2, 4, 0),
+    filevers=(5, 2, 5, 0),
+    prodvers=(5, 2, 5, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
         [
           StringStruct(u'CompanyName', u'PrinterAgent'),
           StringStruct(u'FileDescription', u'打印机排障 Agent'),
-          StringStruct(u'FileVersion', u'5.2.4'),
+          StringStruct(u'FileVersion', u'5.2.5'),
           StringStruct(u'InternalName', u'PrinterAgent'),
           StringStruct(u'LegalCopyright', u'Copyright (C) 2026 PrinterAgent'),
           StringStruct(u'OriginalFilename', u'PrinterAgentWeb.exe'),
           StringStruct(u'ProductName', u'打印机排障 Agent'),
-          StringStruct(u'ProductVersion', u'5.2.4')
+          StringStruct(u'ProductVersion', u'5.2.5')
         ]
       )
     ]),

@@ -66,9 +66,11 @@ DENY_PATTERNS: List[Tuple[str, str]] = [
     (r"(remove-item|rd|rmdir|del|erase)[^;|]*(-[a-z]*r[a-z]*\b|/s\b)[^;|]*"
      r"(\s[a-z]:\s*\\?\s*(?=$|[\"'\s])|[a-z]:\s*\\?$|\s[a-z]:\s*\\?\*)",
      "递归删除盘根目录"),
+    # \users 只拦目录本身、某个用户目录本身，以及 \users\*。
+    # C:\Users\Public\tmp 这类子目录是日常维护，不能误杀。
     (r"(remove-item|rd|rmdir|del|erase)[^;|]*(-[a-z]*r[a-z]*\b|/s\b)[^;|]*"
      r"(windows|program files|programdata|system32|\\$env:systemroot|\\$env:windir|"
-     r"\\users\\(?![^\\]*\\desktop))",
+     r"\\users(?:\\\*|\\+[^\\\s\"'*]+\\*\s*(?=$|[\"'\s])|\\*\s*(?=$|[\"'\s])))",
      "递归删除系统目录"),
     # 注册表：整棵树删掉。删 HKLM\SYSTEM / HKLM\SOFTWARE / HKCR 都会让系统起不来。
     (r"\breg(\.exe)?\s+delete\b[^;|]*(hkcr|hkey_classes_root|hklm|hkey_local_machine|"
@@ -150,8 +152,8 @@ _CRITICAL_TARGETS = (
     r"\\{1,2}windows\b", r"\\{1,2}program files", r"\\{1,2}programdata",
     r"\\{1,2}system32\b", r"\$env:systemroot", r"\$env:windir",
     r"\\{1,2}users\\{0,2}\s*(?=$|[\"'\s])",           # C:\Users 本身
-    r"\$env:userprofile\s*(?=$|[\"'\s])",
-    r"\\{1,2}users\\{1,2}[^\\\s\"']+\s*(?=$|[\"'\s])",  # C:\Users\<某人> 本身
+    r"\$env:userprofile\\{0,2}\s*(?=$|[\"'\s])",
+    r"\\{1,2}users\\{1,2}[^\\\s\"']+\\{0,2}\s*(?=$|[\"'\s])",  # C:\Users\<某人> 本身
 )
 
 

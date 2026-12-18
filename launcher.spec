@@ -1,4 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
+import re
+from pathlib import Path
+
+_version_text = Path("version.py").read_text(encoding="utf-8")
+_version_match = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', _version_text, re.M)
+if not _version_match:
+    raise SystemExit("launcher.spec: 无法从 version.py 读取 APP_VERSION")
+APP_VERSION = _version_match.group(1)
+
 a = Analysis(
     ['launcher.py'],
     pathex=[],
@@ -28,7 +37,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='PrinterAgent_Portable_v5.2.4',
+    name='PrinterAgent_Portable_v' + APP_VERSION,
     icon='assets/printer_agent.ico',
     version='version_info.txt',
     debug=False,

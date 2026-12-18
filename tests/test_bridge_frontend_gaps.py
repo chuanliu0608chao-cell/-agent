@@ -64,7 +64,14 @@ def test_check_update_without_source_does_not_raise(bridge, monkeypatch):
 
     updater._release_cache["at"] = 0.0
     updater._release_cache["result"] = None
+    updater._API_COOLDOWN_UNTIL = 0.0
     monkeypatch.setattr("core.updater._manifest_url", lambda: "")
+
+    def _api_down():
+        raise RuntimeError("接口通道不可用")
+
+    # 接口优先。这里让它失败，才能证明没有清单时会落到网页通道。
+    monkeypatch.setattr("core.updater._fetch_release_api", _api_down)
     monkeypatch.setattr(
         "core.updater._fetch_release_url",
         lambda: "https://github.com/chuanliu0608chao-cell/-agent/releases/tag/v0.0.1",
